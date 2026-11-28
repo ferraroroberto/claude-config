@@ -125,8 +125,31 @@ def _safe_kill_force_push_unit_checks() -> Tuple[int, int]:
           and skg.destination_branch("feature/x") == "feature/x")
 
     _safe_kill_refspecless_push_cases(check, skg, push)
+    _safe_kill_redirection_cases(check, skg, push)
 
     return check.failures, check.total
+
+
+def _safe_kill_redirection_cases(check: _Checker, skg: Any, push: str) -> None:
+    """A shell redirection is neither a refspec nor a command boundary."""
+    # "Checked out on main" is stubbed: the refspec-less cases above cover the real
+    # lookup, and these are about parsing, so they need no git process.
+    real_branch = skg._current_branch
+    skg._current_branch = lambda _cwd: "main"
+    try:
+        for tail in ("--force origin 2>&1", "-f origin >log 2>&1", "--force 2>/dev/null",
+                     "--force > log", "2>&1 --force origin main", "&>log --force origin main",
+                     "--force origin main>log", "--force origin >> 'my log.txt'"):
+            check(f"force-push: redirected push on main {tail!r} -> blocked",
+                  skg.forced_push_hits_protected(f"{push} {tail}", REPO))
+        check("force-push: redirected feature-branch force push -> allowed",
+              not skg.forced_push_hits_protected(f"{push} --force origin feature-x 2>&1", REPO))
+        check("force-push: a here-string fed to a nested shell is still read -> blocked",
+              skg.forced_push_hits_protected(f'bash <<< "{push} -f origin main"', REPO))
+        check("named kill: a redirect does not break the selecting pipeline -> blocked",
+              skg.named_kill("Get-Process foo 2>&1 | Stop-Process") is not None)
+    finally:
+        skg._current_branch = real_branch
 
 
 def _safe_kill_refspecless_push_cases(check: _Checker, skg: Any, push: str) -> None:

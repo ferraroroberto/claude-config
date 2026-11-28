@@ -66,6 +66,15 @@ _DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
 # `$out = git …`: PowerShell runs the command on the right. Only a bare word or `&`
 # is one; a quoted string or variable after `=` is a value and stays data.
 _PS_ASSIGN_RE = re.compile(r"((?:^|[;&|({\n])[ \t]*)\$[A-Za-z_][\w:]*[ \t]*\+?=[ \t]*(?=[A-Za-z&])")
+# A redirection (fd, operator, target) is no argument of its command, and the `&`
+# in `2>&1` or `&>` separates nothing. Quoted runs, escaped characters and `<<<`
+# match first and are kept: a here-string's word can be a command line.
+_REDIRECTION_RE = re.compile(
+    r"""(?P<keep>\\.|"(?:\\.|[^"\\])*"|'[^']*'|<<<)"""
+    r"""|(?:(?<![^\s;&|(){}])(?:\d+|\*)|(?<!&)&(?=>))?"""
+    r"""(?:>>|>\||>&|<&|<<-?|<>|>|<)"""
+    r"""[ \t]*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|(){}<>"'])*"""
+)
 
 
 def command_stem(word: str) -> str:
@@ -90,8 +99,8 @@ def _scan_commands(cmd: str, _depth: int = 0) -> tuple[list[list[str]], list[lis
     grouped by statement.
 
     The same reading as `_lib.runs_git_commit`, on its tokenizer: heredoc and here-string bodies are
-    data, a quoted string is one word, and leading `VAR=value` / `$var =`
-    assignments and `_lib.COMMAND_PREFIX_WORDS` or `timeout` (with their options
+    data, redirections are dropped, a quoted string is one word, and leading
+    `VAR=value` / `$var =` assignments and `_lib.COMMAND_PREFIX_WORDS` or `timeout` (with their options
     and durations) are skipped so the command after them leads. Braces split
     commands too, so a PowerShell script block's first word is in command
     position. A nested shell's command line (`bash -c "…"`, `cmd //c …`,
@@ -99,6 +108,7 @@ def _scan_commands(cmd: str, _depth: int = 0) -> tuple[list[list[str]], list[lis
     """
     text = _LINE_CONTINUATION_RE.sub(" ", _lib._PS_HERE_STRING_RE.sub("''", _lib.strip_heredoc_bodies(cmd)))
     text = _PS_ASSIGN_RE.sub(r"\1", text)
+    text = _REDIRECTION_RE.sub(lambda m: m.group("keep") or " ", text)
     found: list[list[str]] = []
     statements: list[list[list[str]]] = []
     current: list[list[str]] = []
