@@ -723,6 +723,11 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the test-value ratchet's four rules -- spawn-budget, flake-ledger, new-test-value against the merge "
      "base's baseline and the weekly coverage map, hermetic -- each failing without its rule, and a missing "
      "report, ledger or map as exit 3 -- against a throwaway repo and fake ledgers (fleet-config#2120)"),
+    ("clone_baseline", "test_value/test_clone_baseline.py",
+     "spawn baselines measured in a fresh clone -- a unit that spawns more in a clone than its entry fails the "
+     "refresh and the gate naming both counts, matching or lower clone counts pass, a baseline change no clone "
+     "measured fails, and no merge base is not confirmed -- against a throwaway repo whose fake gate's count "
+     "depends on a gitignored file (fleet-config#2323)"),
     ("issue_state_gate", "repo/test_issue_state_gate.py",
      "/cleanup-fleet's and /cleanup-fleet-all's pre-dispatch state re-check "
      "-- gh-outcome classification into open/closed/unknown, and the "
