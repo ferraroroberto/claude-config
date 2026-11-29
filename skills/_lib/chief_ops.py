@@ -247,8 +247,8 @@ Subcommands
       The chief's worktree sweep: one line per
       `<repo>-wt-<N>` folder and per other registered worktree, with its class
       and evidence -- `finished` (clean, nothing beyond the default branch, a
-      tree identical to it, every patch already in it, or all of it in a merged
-      PR),
+      tree identical to one it carries since the lane forked, every patch
+      already in it, or all of it in a merged PR),
       `in-use` (a live session's cwd or a live active-issue marker),
       `has-work` (dirty or unmerged -- the only class the chief asks about),
       `orphan-empty` (empty non-git folder) or `unknown` (not established) --
