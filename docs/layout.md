@@ -26,4 +26,5 @@ A new exception needs its reason in this file and in `.fleet.toml`.
 - A helper used by one skill stays in that skill's folder; at its second caller it moves to `skills/_lib/`.
 - A new hook is `hooks/<name>.py`; code two hooks share goes in `hooks/_lib.py` or a package beside it.
 - A new test lands in the `tests/` folder that mirrors the code it covers.
+- New or changed chief orchestration code (`skills/_lib/chief/`, `chief_ops.py`, `chief_plan.py`, `chief_managed.py`, `hooks/chief_*.py`) is checked against [the concurrency checklist](chief-concurrency.md).
 - A new document is `docs/<topic>.md`, named for its topic and never dated.
