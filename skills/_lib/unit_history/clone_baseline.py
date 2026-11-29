@@ -10,21 +10,24 @@ same way the burst's hermetic leg builds its tree:
   refresh  A detached fresh clone of HEAD runs the full gate through `gate_evidence run --units` (label
            `baseline-clone`). Each unit's entry becomes the larger of its primary count (the vendored
            `--update-baseline` capture over the last `gate` runs) and its fresh-clone count, and still only
-           shrinks. A unit whose clone count stays above its entry fails the refresh by name, both counts
-           shown, and the baseline is left as it was. The clone counts are recorded in the hooks state dir
+           shrinks. A tree-dependent unit fails the refresh by name, both counts shown, and the baseline is
+           left as it was. The clone counts are recorded in the hooks state dir
            against the tree hash the working tree has afterwards, the tree the next gate run sees.
 
   gate     `gate_verdict` (the acceptance unit `_clone_spawn_parity_check`) reads the run's live spawns. A
-           fresh-clone record for this tree exists: a unit whose clone count is above its baseline entry
-           fails, naming the clone count and this tree's count, because the weekly fresh-clone gate would
-           fail it. No record: the spawn baseline changing in this diff fails until a refresh measures it;
+           fresh-clone record for this tree exists: a tree-dependent unit fails, naming the clone count and
+           this checkout's count, because the weekly fresh-clone gate would fail it. No record: the spawn baseline changing in this diff fails until a refresh measures it;
            an unchanged baseline passes and says nothing was compared.
 
-A clone count below the primary count is not a failure: units that skip work a clone cannot do (sibling
+Tree-dependent means the clone count is above the unit's entry and above every count the unit reached
+in this checkout's last `PRIMARY_WINDOW` gate runs (and this run): a clone count inside that range is
+run-to-run noise the primary gate shares, not a property of the tree. The unit that runs the verdict
+(`host_unit`) is left out, as the vendored flake rule leaves it out: its count grows with the new units
+it judges. A clone count below the primary count is not a failure either: units that skip work a clone cannot do (sibling
 repos, a `.venv`) legitimately spawn less there, and the primary gate already holds them to their entry.
 The ratchet script and the burst engine are vendored and stay untouched; this file is this repo's own.
 
-Exit codes for `refresh`: 0 written, 1 a unit's clone count is over its entry, 2 a dirty tree or bad
+Exit codes for `refresh`: 0 written, 1 a tree-dependent unit, 2 a dirty tree or bad
 arguments, 3 a fact could not be established (no clone, no ledger row for the clone run).
 """
 
@@ -37,7 +40,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
@@ -46,7 +48,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 LIB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LIB))
 import gate_evidence  # noqa: E402
-from fleet_core import hooks_state, runtime_files  # noqa: E402
+from fleet_core import fleet_toml, hooks_state, runtime_files  # noqa: E402
 from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 from git_run import run_git  # noqa: E402
 from no_window import NO_WINDOW  # noqa: E402
@@ -60,6 +62,8 @@ RECORDS_NAME = "test-value-clone-spawns.json"
 KEEP_RECORDS = 16
 GIT_TIMEOUT_S = 60
 GATE = ("tests/run_acceptance.py",)
+# About a week of gate runs across lanes: enough to see a unit's normal spread, recent enough to follow a fix.
+PRIMARY_WINDOW = 50
 
 Counts = Dict[str, int]
 
@@ -99,15 +103,28 @@ def save_record(tree: str, clone_tree: Optional[str], spawns: Mapping[str, int],
     tmp.replace(target)
 
 
-def over_entry(clone: Mapping[str, int], here: Mapping[str, int], entries: Mapping[str, int]) -> List[str]:
-    """One line per unit whose fresh-clone count is above its baseline entry, naming both counts."""
+def primary_high(rows: Sequence[dict], label: str = "gate", window: int = PRIMARY_WINDOW) -> Counts:
+    """Per unit the highest spawn count over the last `window` runs of `label` in this checkout's ledger."""
+    runs = set([r["run_id"] for r in rows if r.get("kind") == "run" and r.get("label") == label][-window:])
+    high: Counts = {}
+    for r in rows:
+        if r.get("kind") == "unit" and r.get("run_id") in runs:
+            unit = str(r["unit"])
+            high[unit] = max(high.get(unit, 0), int(r.get("spawns") or 0))
+    return high
+
+
+def tree_dependent(clone: Mapping[str, int], primary: Mapping[str, int], entries: Mapping[str, int],
+                   skip: str = "") -> List[str]:
+    """One line per unit whose clone count is above both its entry and its primary range, naming both counts."""
     lines = []
     for unit in sorted(clone):
-        entry = entries.get(unit)
-        if entry is not None and clone[unit] > entry:
-            seen = f"{here[unit]} in this tree" if unit in here else "not run in this tree"
-            lines.append(f"{unit}: {clone[unit]} spawns in a fresh clone, {seen}, baseline {entry}: the weekly "
-                         f"fresh-clone gate would fail it; make its count independent of the tree")
+        entry, top = entries.get(unit), primary.get(unit)
+        if unit == skip or entry is None or clone[unit] <= entry or (top is not None and clone[unit] <= top):
+            continue
+        seen = f"at most {top} in this checkout" if top is not None else "not run in this checkout"
+        lines.append(f"{unit}: {clone[unit]} spawns in a fresh clone, {seen}, baseline {entry}: the weekly "
+                     f"fresh-clone gate would fail it; make its count independent of the tree")
     return lines
 
 
@@ -128,9 +145,13 @@ def _ratchet() -> ModuleType:
     return module
 
 
+def _settings(repo: Path) -> dict:
+    """The repo's `[test_value_ratchet]` table; empty when `.fleet.toml` lacks it."""
+    return fleet_toml.table(fleet_toml.load(repo), "test_value_ratchet") or {}
+
+
 def _baseline_file(repo: Path) -> Path:
-    table = tomllib.loads((repo / ".fleet.toml").read_text(encoding="utf-8")).get("test_value_ratchet", {})
-    return repo / str(table.get("baseline", ".ratchets/test-value.json"))
+    return repo / str(_settings(repo).get("baseline", ".ratchets/test-value.json"))
 
 
 def _units_of(text: Optional[str]) -> Optional[Counts]:
@@ -143,7 +164,7 @@ def _units_of(text: Optional[str]) -> Optional[Counts]:
 
 def base_units(repo: Path) -> Tuple[Optional[Counts], str]:
     """`(units, "")` of the spawn baseline at the merge base with `base_ref`, or `(None, reason)`."""
-    table = tomllib.loads((repo / ".fleet.toml").read_text(encoding="utf-8")).get("test_value_ratchet", {})
+    table = _settings(repo)
     base_ref = str(table.get("base_ref", "origin/main"))
     rel = str(table.get("baseline", ".ratchets/test-value.json"))
     base = run_git(["-C", str(repo), "merge-base", "HEAD", base_ref], timeout=GIT_TIMEOUT_S)
@@ -156,16 +177,22 @@ def base_units(repo: Path) -> Tuple[Optional[Counts], str]:
     return (units, "") if units is not None else (None, f"the merge base's {rel} does not parse")
 
 
-def gate_verdict(repo: Path, tree: Optional[str], here: Mapping[str, int],
-                 records: Optional[Path] = None) -> Tuple[Optional[bool], List[str]]:
-    """`(ok, lines)` for this run: True passes, False fails, None could not be established."""
+def gate_verdict(repo: Path, tree: Optional[str], here: Mapping[str, int], records: Optional[Path] = None,
+                 history: Optional[Sequence[dict]] = None) -> Tuple[Optional[bool], List[str]]:
+    """`(ok, lines)` for this run: True passes, False fails, None could not be established.
+
+    `here` is this run's per-unit spawns; `history` the ledger rows (default: this machine's ledger)."""
     path = _baseline_file(repo)
     entries = _units_of(path.read_text(encoding="utf-8")) if path.exists() else None
     if entries is None:
         return None, ["the spawn baseline is missing or does not parse"]
     clone = clone_counts_for(tree, records)
     if clone is not None:
-        lines = over_entry(clone, here, entries)
+        settings = _settings(repo)
+        high = primary_high(ledger.load() if history is None else history, str(settings.get("label", "gate")))
+        for unit, count in here.items():
+            high[unit] = max(high.get(unit, 0), count)
+        lines = tree_dependent(clone, high, entries, str(settings.get("host_unit", "")))
         return (False, lines) if lines else (True, [f"{len(clone)} units' fresh-clone counts are within their "
                                                     f"baselines for this tree"])
     before, reason = base_units(repo)
@@ -182,13 +209,6 @@ def _newest_run(rows: Sequence[dict], seen: set) -> Optional[str]:
     """The newest run id in `rows` that is not in `seen`."""
     fresh = [r["run_id"] for r in rows if r.get("kind") == "run" and r["run_id"] not in seen]
     return fresh[-1] if fresh else None
-
-
-def _latest_counts(rows: Sequence[dict], label: str) -> Counts:
-    """Per-unit spawns of the newest `label` run: the primary side of a refresh's failure line."""
-    run_id = _newest_run([r for r in rows if r.get("label") == label], set())
-    return {str(r["unit"]): int(r.get("spawns") or 0) for r in rows
-            if r.get("run_id") == run_id and r.get("kind") == "unit"}
 
 
 def _gate_in(clone: Path, gate: Sequence[str]) -> int:
@@ -243,7 +263,7 @@ def refresh(repo: Path, allow_additions: bool, gate: Sequence[str] = GATE,
         print(f"refresh: {exc}")
         return 3
     units = combine(primary["units"], cloned["units"])
-    over = over_entry(clone_counts, _latest_counts(full, cfg.label), units)
+    over = tree_dependent(clone_counts, primary_high(full, cfg.label), units, cfg.host_unit)
     if over:
         tree, _ = gate_evidence.tree_hash(repo)
         if tree:

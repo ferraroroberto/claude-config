@@ -7,8 +7,9 @@ turned the weekly burst red. Each case drives the real refresh -> `gate_evidence
   refresh   a clone count above the unit's entry exits 1, names both counts and leaves the baseline as it
             was; an entry with room becomes the larger of the primary and clone counts, never above the old
             entry; a dirty tree is exit 2;
-  gate      a clone count above the entry fails and names both counts; counts that match, or a clone count
-            below the primary one, pass; with no clone record a changed baseline fails and an unchanged one
+  gate      a clone count above the entry and the checkout's range fails and names both counts; counts that
+            match, a clone count below the primary one, one inside the checkout's run-to-run range and the
+            host unit's pass; with no clone record a changed baseline fails and an unchanged one
             passes as not compared; no merge base is not confirmed (None), never a pass.
 
 Run: `E:/automation/fleet-config/.venv/Scripts/python.exe tests/test_value/test_clone_baseline.py`  (also invoked by tests/run_acceptance.py)
@@ -112,7 +113,7 @@ try:
 
     # ---- refresh: a clone count above the entry fails by name and leaves the baseline alone ----
     code, out = refresh(repo)
-    check(code == 1 and "tree_bound: 13 spawns in a fresh clone, 11 in this tree, baseline 11" in out,
+    check(code == 1 and "tree_bound: 13 spawns in a fresh clone, at most 11 in this checkout, baseline 11" in out,
           f"refresh: a clone count over its entry exits 1 naming both counts ({code}: {out})")
     check(baseline_units(repo) == PRIMARY, f"refresh: a failing refresh leaves the baseline as it was ({baseline_units(repo)})")
     clone_rows = [r for r in ledger.load(label=cb.CLONE_LABEL) if r.get("kind") == "unit"]
@@ -121,7 +122,7 @@ try:
 
     # ---- gate: the same tree now fails, naming the clone count and this tree's count ----
     ok, lines = cb.gate_verdict(repo, tree, PRIMARY)
-    check(ok is False and any("13 spawns in a fresh clone, 11 in this tree" in line for line in lines),
+    check(ok is False and any("13 spawns in a fresh clone, at most 11 in this checkout" in line for line in lines),
           f"gate: a count that is higher in a fresh clone than its entry fails with both counts ({ok}: {lines})")
 
     # ---- gate: matching counts, or a lower clone count, pass ----
@@ -132,6 +133,12 @@ try:
     cb.save_record("lower", None, {"tree_bound": 0, "steady": 2}, records)
     ok, lines = cb.gate_verdict(repo, "lower", PRIMARY, records)
     check(ok is True, f"gate: a clone count below the primary one passes ({ok}: {lines})")
+    noisy = [{"kind": "run", "run_id": "n1", "label": "gate"},
+             {"kind": "unit", "run_id": "n1", "label": "gate", "unit": "tree_bound", "spawns": 13}]
+    ok, lines = cb.gate_verdict(repo, tree, PRIMARY, history=noisy)
+    check(ok is True, f"gate: a clone count the checkout has also reached is noise, not the tree ({ok}: {lines})")
+    check(cb.tree_dependent({"host": 9}, {"host": 3}, {"host": 3}, skip="host") == [],
+          "gate: the unit that runs the verdict is left out, as the flake rule leaves it out")
 
     # ---- gate without a record: an unchanged baseline is not compared, a changed one fails ----
     ok, lines = cb.gate_verdict(repo, "unmeasured", PRIMARY, records)
