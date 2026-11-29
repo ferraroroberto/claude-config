@@ -72,7 +72,7 @@ The finish flow runs these in order, each deterministic:
 
 ## The ratchets
 
-Eleven ratchets gate this repository. Each section below says what it catches, why, and what a hit and its fix look like. The mechanics (flags, exit codes, baseline format, scope options) are the same for all of them and are described in [The life of a check](#the-life-of-a-check); the linked scaffold page for each ratchet is the full reference.
+Twelve ratchets gate this repository. Each section below says what it catches, why, and what a hit and its fix look like. The mechanics (flags, exit codes, baseline format, scope options) are the same for all of them and are described in [The life of a check](#the-life-of-a-check); the linked scaffold page for each ratchet is the full reference.
 
 ### Static analysis
 
@@ -138,6 +138,12 @@ Reference: [instruction ratchet](https://github.com/ferraroroberto/project-scaff
 Reads `README.md`, `CLAUDE.md` and `docs/**/*.md`, extracts every repository path, `python -m` module, relative link and loopback port, and resolves each against the tracked tree and the repo's declared port. It also flags every use of a *retired name* the repo lists: a flag, skill, environment variable or config key that was removed. Why: a doc naming a script that moved sends the next reader down a dead end, and nothing else fails when code moves. The fix is to point at what exists now; a retired name is added to the list in the same pull request that removes it, so it cannot return in prose.
 
 Reference: [doc references ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/doc-refs-ratchet.md).
+
+### Glossary
+
+Reads the vendored fleet glossary (`docs/fleet-glossary.md`) and this repo's `GLOSSARY.md`, and fails a new use of a word either lists under _Avoid_, in any casing, or a glossary entry that is malformed or contradicts another. Why: one thing keeps one name across every app, and a rejected synonym stops spreading while the old uses are burned down. The fix is the glossary's term; a use that must stay carries `glossary-exempt: <reason>`.
+
+Reference: [glossary ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/glossary-ratchet.md).
 
 ### Dead code
 
@@ -292,7 +298,7 @@ The manual steps below are what those scripts automate.
 
 Not everything described here is switched on everywhere. State as of the current main branch:
 
-- **On in this repository's gate:** all eleven ratchets; the hook matrix, spawn scanner, tree boundary, fleet-scope guard, index drift and tool-id leak checks; the debug-tag scan, instruction delta, gate evidence, red-first evidence and PR-body checker in the finish flow.
+- **On in this repository's gate:** all twelve ratchets; the hook matrix, spawn scanner, tree boundary, fleet-scope guard, index drift and tool-id leak checks; the debug-tag scan, instruction delta, gate evidence, red-first evidence and PR-body checker in the finish flow.
 - **Off until a repository opts in:** the comment ratchet's docstring and history-phrase rules; the conventions ratchet's rules marked off in [`ratchets.md`](ratchets.md#conventions-rules), which gives the reason for each; the instruction ratchet's file-shape and repeated-text rules, which a repository enables per table; every ratchet in a repository that has not declared its table.
 - **Awaiting adoption in other repositories:** the newest rules, such as the docstring and history-phrase counts, the import-order rule and the instruction-file shape rules, have landed in the source repository as opt-in. Each repository records its existing debt with `--init` or `--update-baseline --allow-additions` in its own pull request, and the per-repository burn-down follows from those baselines.
 - **Live but harness-limited:** the default-branch commit guard is wired in the settings template and in the live agent settings, so it blocks `git commit` on the default branch in Claude Code. The other harnesses do not support the event (see [`cross-agent-parity.md`](cross-agent-parity.md)). A new machine takes effect once its live settings are refreshed from the template, and the acceptance run's settings-sync check fails by name until they are.
