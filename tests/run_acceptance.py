@@ -199,6 +199,7 @@ from acceptance.standalone_dispatch import _STANDALONE_UNIT_CHECKS  # noqa: E402
 from acceptance.static_ratchet_gate import _static_ratchet_check  # noqa: E402
 from acceptance.structure_ratchet_gate import _structure_ratchet_check  # noqa: E402
 from acceptance.system_map_coverage import _system_map_coverage_check  # noqa: E402
+from acceptance.test_value.clone_parity_gate import _clone_spawn_parity_check  # noqa: E402
 from acceptance.test_value.test_value_ratchet_gate import _test_value_ratchet_check  # noqa: E402
 from acceptance.tree_boundary import _hooks_tree_boundary_check  # noqa: E402
 from acceptance.wire_checks.tool_id_leak_scanner import _tool_id_leak_unit_check  # noqa: E402
@@ -507,7 +508,8 @@ def _run_all() -> int:
     with state_dir_redirected():
         _run_checks(tally)
     # Last but the probe: it reads this run's live unit and spawn reports, so every other unit is in them,
-    # and the machine's unit ledger and coverage map, which live in the real state dir.
+    # and the machine's unit ledger, coverage map and fresh-clone counts, which live in the real state dir.
+    tally.run_unit(_clone_spawn_parity_check)
     tally.run_unit(_test_value_ratchet_check)
     tally.run_unit(_runtime_write_probe_check)
 
