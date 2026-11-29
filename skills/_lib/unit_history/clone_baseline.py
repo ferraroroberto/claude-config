@@ -8,9 +8,8 @@ set it and fails the weekly burst's fresh-clone gate days later. So the baseline
 same way the burst's hermetic leg builds its tree:
 
   refresh  A detached fresh clone of HEAD runs the full gate through `gate_evidence run --units` (label
-           `baseline-clone`). Each unit's entry becomes the larger of its primary count (the vendored
-           `--update-baseline` capture over the last `gate` runs) and its fresh-clone count, and still only
-           shrinks. A tree-dependent unit fails the refresh by name, both counts shown, and the baseline is
+           `baseline-clone`). Each unit's entry becomes the larger of its fresh-clone count and its high
+           over this checkout's last `PRIMARY_WINDOW` gate runs, and still only shrinks. A tree-dependent unit fails the refresh by name, both counts shown, and the baseline is
            left as it was. The clone counts are recorded in the hooks state dir
            against the tree hash the working tree has afterwards, the tree the next gate run sees.
 
@@ -128,10 +127,24 @@ def tree_dependent(clone: Mapping[str, int], primary: Mapping[str, int], entries
     return lines
 
 
-def combine(primary: Mapping[str, int], clone: Mapping[str, int]) -> Counts:
-    """Per unit the larger of the two captured entries, so the baseline holds in both trees."""
-    return {u: max(n for n in (primary.get(u), clone.get(u)) if n is not None)
-            for u in sorted(set(primary) | set(clone))}
+def new_entries(old: Mapping[str, int], clone: Mapping[str, int], high: Mapping[str, int],
+                allow_additions: bool) -> Tuple[Counts, List[str]]:
+    """Each unit the clone ran gets `min(old, max(clone, primary high))`: shrink-only, never below either tree.
+
+    The primary high spans `PRIMARY_WINDOW` runs, not the vendored three, so a suite the last few runs routed
+    out, or a count at the low end of its noise, keeps the ceiling it really reaches. A unit the clone's full
+    gate no longer runs is dropped; a new one is added only with `allow_additions`."""
+    units: Counts = {}
+    notes: List[str] = []
+    for unit in sorted(clone):
+        reach = max(clone[unit], high.get(unit, 0))
+        if unit in old:
+            units[unit] = min(old[unit], reach)
+        elif allow_additions:
+            units[unit] = reach
+            notes.append(f"added {unit}: {reach} spawns")
+    notes.extend(f"dropped {unit}: not in the fresh clone's gate" for unit in sorted(set(old) - set(clone)))
+    return units, notes
 
 
 def _ratchet() -> ModuleType:
@@ -253,17 +266,16 @@ def refresh(repo: Path, allow_additions: bool, gate: Sequence[str] = GATE,
     clone_counts = {str(r["unit"]): int(r.get("spawns") or 0) for r in unit_rows}
     clone_tree = unit_rows[0].get("wtree") if unit_rows else None
     # The clone run alone, relabelled, is the capture window for the clone half of the entries.
-    as_gate = [{**r, "label": cfg.label} for r in rows if r.get("run_id") == run_id]
     full = ledger.load()
-    fixes = tvr.fix_marks(repo)
     try:
-        primary, notes = tvr.update_baseline(baseline, full, cfg, allow_additions, fixes)
-        cloned, _ = tvr.update_baseline(baseline, as_gate, cfg, allow_additions, fixes)
+        # The vendored capture still owns the flake and hermetic fields; the unit entries are set here.
+        primary, _ = tvr.update_baseline(baseline, full, cfg, allow_additions, tvr.fix_marks(repo))
     except tvr.ConfigError as exc:
         print(f"refresh: {exc}")
         return 3
-    units = combine(primary["units"], cloned["units"])
-    over = tree_dependent(clone_counts, primary_high(full, cfg.label), units, cfg.host_unit)
+    high = primary_high(full, cfg.label)
+    units, notes = new_entries((baseline or {}).get("units", {}), clone_counts, high, allow_additions)
+    over = tree_dependent(clone_counts, high, units, cfg.host_unit)
     if over:
         tree, _ = gate_evidence.tree_hash(repo)
         if tree:

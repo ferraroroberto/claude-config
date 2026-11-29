@@ -5,8 +5,9 @@ exists (the working tree) and 13 times where it does not (a fresh clone), the sh
 turned the weekly burst red. Each case drives the real refresh -> `gate_evidence run --units` -> ledger path:
 
   refresh   a clone count above the unit's entry exits 1, names both counts and leaves the baseline as it
-            was; an entry with room becomes the larger of the primary and clone counts, never above the old
-            entry; a dirty tree is exit 2;
+            was; an entry with room becomes the larger of the clone count and the checkout's high, never
+            above the old entry, so a suite the last runs routed out keeps its ceiling; a unit the clone
+            no longer runs is dropped; a dirty tree is exit 2;
   gate      a clone count above the entry and the checkout's range fails and names both counts; counts that
             match, a clone count below the primary one, one inside the checkout's run-to-run range and the
             host unit's pass; with no clone record a changed baseline fails and an unchanged one
@@ -161,12 +162,19 @@ try:
     (repo / "untracked.txt").unlink()
 
     # ---- refresh: with room, the entry becomes the larger count and the next gate on that tree passes ----
-    set_baseline(repo, {"tree_bound": 20, "steady": 5})
+    set_baseline(repo, {"tree_bound": 20, "steady": 5, "gone": 4})
     commit(repo, "a baseline with room")
     code, out = refresh(repo)
     got = baseline_units(repo)
     check(code == 0 and got == {"tree_bound": 13, "steady": 2},
-          f"refresh: each entry becomes the larger of the primary and clone counts, shrink-only ({code}: {got} {out})")
+          f"refresh: each entry becomes the larger of the clone count and the checkout's high, shrink-only, "
+          f"and a unit the clone no longer runs is dropped ({code}: {got} {out})")
+    units, _ = cb.new_entries({"routed": 298}, {"routed": 3}, {"routed": 298}, False)
+    check(units == {"routed": 298}, f"refresh: a suite the clone routed out keeps the ceiling the checkout reached ({units})")
+    units, notes = cb.new_entries({}, {"fresh": 4}, {"fresh": 6}, True)
+    check(units == {"fresh": 6} and notes, f"refresh: --allow-additions records a new unit at its higher count ({units})")
+    units, _ = cb.new_entries({}, {"fresh": 4}, {}, False)
+    check(units == {}, f"refresh: without --allow-additions a new unit is not recorded ({units})")
     after, _ = gate_evidence.tree_hash(repo)
     ok, lines = cb.gate_verdict(repo, after, PRIMARY)
     check(ok is True, f"gate: the tree a refresh wrote is measured, and its counts pass ({ok}: {lines})")
