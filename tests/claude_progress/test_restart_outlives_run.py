@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "skills" / "_lib"))
@@ -108,22 +109,30 @@ class RestartOutlivesRunTests(unittest.TestCase):
 
 
 class HelperContractTests(unittest.TestCase):
+    # A job around the gate run may refuse breakaway, and the helper then spawns the recipe a second time.
+    # Neither test lets that outer job decide, so the unit's spawn count is the same wherever the gate runs.
+
     def test_recipe_exit_code_and_output_pass_through(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "fail.py"
             script.write_text("print('verification failed'); raise SystemExit(7)\n", encoding="utf-8")
-            done = subprocess.run([sys.executable, str(HELPER), "--", sys.executable, str(script)],
-                                  capture_output=True, text=True, timeout=60,
-                                  creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
-        self.assertEqual(done.returncode, 7)
-        self.assertIn("verification failed", done.stdout)
-        self.assertIn("BREAKAWAY=", done.stdout)
+            scope = process_scope.ProcessScope()  # the helper's own job: it allows breakaway
+            try:
+                helper = scope.launch([sys.executable, str(HELPER), "--", sys.executable, str(script)])
+                code = helper.wait(timeout=60)
+                out = helper.stdout.read().decode("utf-8", errors="replace")
+            finally:
+                scope.close()
+        self.assertEqual(code, 7)
+        self.assertIn("verification failed", out)
+        self.assertIn("BREAKAWAY=yes", out)
 
     def test_a_recipe_past_the_timeout_is_reported_not_killed(self):
         # `-c`, not a script file: a recipe still starting up at the 0.5 s timeout holds its script open, and the
         # temp-dir cleanup then fails on Windows (PermissionError) under load. No file, nothing to hold.
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        # This test is about the timeout, and runs in-process: it asks for no breakaway, so one spawn.
+        with mock.patch.object(detached_restart, "CREATE_BREAKAWAY_FROM_JOB", 0), contextlib.redirect_stdout(out):
             code = detached_restart.run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.5)
         self.assertEqual(code, detached_restart.TIMEOUT_EXIT)
         # The helper never kills a recipe it reports as running; the test reaps it so no sleeper outlives the run.
