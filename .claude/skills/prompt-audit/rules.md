@@ -242,9 +242,9 @@ Fix shape: add a `## Contents` list of the file's sections under its title.
 Source: https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices (Structure longer reference files with a table of contents)
 
 ### R-36 Forward-slash paths        tags: [anthropic] [file: skill] [tier: easy]
-Detect: lint — a backslash path outside code fences. A relative skill-file path (`scripts\x.py`) caps at violation; an absolute drive path (`E:\automation\…`) or a Windows venv path (`.\.venv\Scripts\python.exe`) caps at consider, because it is a host-local fact and forward slashes also work on Windows.
+Detect: lint — a backslash path outside code fences. A relative skill-file path (`scripts\x.py`) caps at violation; an absolute drive path (`E:\<root>\…`) or a Windows venv path (`.\.venv\Scripts\python.exe`) caps at consider, because it is a host-local fact and forward slashes also work on Windows.
 Why: "Always use forward slashes in file paths, even on Windows … Windows-style paths cause errors on Unix systems." The skills are junctioned into every other agent harness, and the lite port runs on another machine.
-Fix shape: rewrite with forward slashes (`E:/automation/...`); leave fenced `.bat`/cmd bodies alone.
+Fix shape: rewrite with forward slashes (`E:/<root>/...`); leave fenced `.bat`/cmd bodies alone.
 Source: https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices (Avoid Windows-style paths; Runtime environment)
 
 ### R-37 MCP tools named fully qualified        tags: [anthropic] [file: skill] [tier: easy]
