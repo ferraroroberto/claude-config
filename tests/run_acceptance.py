@@ -25,7 +25,8 @@ lint ratchet (`instruction_ratchet_gate`), the stale-doc-reference ratchet
 (`doc_refs_ratchet_gate`), the unreferenced-definition ratchet
 (`dead_code_ratchet_gate`), the fleet-convention rule ratchet
 (`conventions_ratchet_gate`), the request-budget ratchet
-(`request_budget_ratchet_gate`), the runtime-write ratchet and the snapshot/probe
+(`request_budget_ratchet_gate`), the glossary ratchet
+(`glossary/glossary_ratchet_gate`), the runtime-write ratchet and the snapshot/probe
 bracket around the whole run (`runtime_write/runtime_write_ratchet_gate`), the
 fleet-scope enumeration guard (`fleet_scope_guard`), the ratchet and skills
 index drift check (`docs_index/`), the foreign-tool-id-leak
@@ -132,6 +133,7 @@ from acceptance.docs_ratchet_gate import _docs_ratchet_check  # noqa: E402
 from acceptance.fleet_map.fleet_contracts_checks import _fleet_contracts_check  # noqa: E402
 from acceptance.fleet_map.fleet_guide_checks import _fleet_guide_check  # noqa: E402
 from acceptance.fleet_scope_guard import _fleet_scope_guard_check  # noqa: E402
+from acceptance.glossary.glossary_ratchet_gate import _glossary_ratchet_check  # noqa: E402
 from acceptance.guard_checks.attribution_scan_checks import (
     _attribution_scan_unit_checks,  # noqa: E402
 )
@@ -208,6 +210,7 @@ _RATCHET_CHECKS = (
     _static_ratchet_check, _docs_ratchet_check, _structure_ratchet_check, _comment_ratchet_check,
     _instruction_ratchet_check, _instruction_delta_check, _doc_refs_ratchet_check, _dead_code_ratchet_check,
     _conventions_ratchet_check, _runtime_write_ratchet_check, _request_budget_ratchet_check,
+    _glossary_ratchet_check,
 )
 # One named home per shared behaviour, no private copies: the single-home scan and
 # the git global-option walk it points at. The dead-function scan keeps the home
