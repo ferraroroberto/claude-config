@@ -148,7 +148,7 @@
     "claude_progress_stall": 10,
     "claude_progress_stream": 3,
     "cleanup_fleet_all_flow": 2,
-    "clone_baseline": 59,
+    "clone_baseline": 82,
     "codex_model_policy": 4,
     "codex_policy_coverage": 41,
     "codex_refusal_probe": 5,
