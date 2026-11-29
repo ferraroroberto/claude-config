@@ -11,11 +11,13 @@ is mechanical, so it lives here rather than being re-typed as
 `classify_worktree` puts each folder in exactly one class:
 
   finished      clean tree, and either no commits ahead of the default branch,
-                a tree identical to it, every local commit already upstream by
-                patch-id, or every local commit in a *merged* PR (a squash merge
-                leaves the local SHAs ahead, so the content, the patches and the
-                PR are asked, not the log; a deleted branch leaves a detached
-                HEAD with no PR to ask, only content and patches)
+                a tree identical to its tip or to a commit it gained since the
+                lane forked, every local commit already upstream by patch-id, or
+                every local commit in a *merged* PR (a squash merge leaves the
+                local SHAs ahead, so the content, the patches and the PR are
+                asked, not the log; a deleted branch leaves a detached HEAD with
+                no PR to ask, only content and patches). A lane behind the
+                default branch at merge time has a tree no commit there carries
   in-use        a live launcher session's cwd is inside it, a live
                 active-issue marker names it, a live chief-managed session
                 is working that repo#N, a running process's executable or
@@ -227,6 +229,17 @@ def _locked(path: Path) -> bool:
     return pointer.startswith("gitdir:") and (path / pointer[len("gitdir:"):].strip() / "locked").is_file()
 
 
+def _commit_carrying(path: Path, ref: str, tree: str) -> str:
+    """Short id of a commit `ref` has beyond HEAD whose tree is `tree`, else "".
+    The tip alone is not enough: any later commit changes its tree, though the
+    lane's content did land. Raises `git_run.Unreadable`."""
+    for line in _git(path, "log", "--format=%h %T", f"HEAD..{ref}").splitlines():
+        sha, _, seen = line.partition(" ")
+        if seen == tree:
+            return sha
+    return ""
+
+
 def _git_verdict(path: Path, pr_lookup: PrLookup) -> Finding:
     """What git (and, last, the PR list) says about the tree's content, before
     any liveness gate: `finished`, `has-work` or `unknown`."""
@@ -255,6 +268,12 @@ def _git_verdict(path: Path, pr_lookup: PrLookup) -> Finding:
         return Finding(name, path, FINISHED, f"{facts} (tree identical to {ref})")
     if all(mark.startswith("=") for mark in marks):
         return Finding(name, path, FINISHED, f"{facts} (every commit already in {ref} by patch)")
+    try:
+        carrier = _commit_carrying(path, ref, trees[0])
+    except git_run.Unreadable as exc:
+        return Finding(name, path, UNKNOWN, f"git facts unreadable: {exc}")
+    if carrier:
+        return Finding(name, path, FINISHED, f"{facts} (tree identical to {ref} commit {carrier})")
     if not branch:
         return Finding(name, path, HAS_WORK, f"{facts} (detached HEAD)")
 

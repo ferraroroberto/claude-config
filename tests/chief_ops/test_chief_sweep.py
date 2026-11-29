@@ -169,17 +169,22 @@ check(cls(found, 11) == cs.IN_USE and "work#11" in found["work-wt-11"].evidence,
 check(cls(found, 12) == cs.HAS_WORK and "pr=none" in found["work-wt-12"].evidence,
       "has-work: commits with no PR at all")
 
-dead = sweep(markers=LIVE_MARKER, pid_probe=lambda _p: False)
-check(cls(dead, 11) == cs.FINISHED, "finished: a marker whose owner is dead no longer holds the worktree")
-unknown_owner = sweep(markers={"work#11": {"owner_host": "elsewhere", "owner_pid": 1}})
-check(cls(unknown_owner, 11) == cs.UNKNOWN, "unknown: a marker owner on another host cannot be called dead")
+def single(path, markers=LIVE_MARKER, session_ids=frozenset(), pid_probe=lambda _p: False):
+    """One folder under `sweep`'s lookups, so these checks do not rescan every worktree."""
+    return cs.classify_worktree(path, dirs=[], markers=markers, session_ids=session_ids, processes=[],
+                                pr_lookup=pr_lookup, host="box", pid_probe=pid_probe, managed=MANAGED)
+
+
+check(single(wt11).cls == cs.FINISHED, "finished: a marker whose owner is dead no longer holds the worktree")
+unknown_owner = single(wt11, markers={"work#11": {"owner_host": "elsewhere", "owner_pid": 1}})
+check(unknown_owner.cls == cs.UNKNOWN, "unknown: a marker owner on another host cannot be called dead")
 
 check(cls(found, 13) == cs.IN_USE and "younger than 10 min" in found["work-wt-13"].evidence,
       "in-use: a tree younger than the grace period is never finished, marker or not")
 check(cls(found, 14) == cs.FINISHED,
       "finished: a chief-managed row whose session is not live does not hold the tree")
-live_lane = sweep(session_ids=frozenset({"lane14"}), pid_probe=lambda _p: True)
-check(cls(live_lane, 14) == cs.IN_USE and "live session lane14" in live_lane["work-wt-14"].evidence,
+live_lane = single(wt14, session_ids=frozenset({"lane14"}), pid_probe=lambda _p: True)
+check(live_lane.cls == cs.IN_USE and "live session lane14" in live_lane.evidence,
       "in-use: a live chief-managed session for the tree's repo#N holds it without a marker")
 check(cs.classify_worktree(wt14, dirs=[], markers={}, session_ids={"lane14"}, processes=[], pr_lookup=pr_lookup,
                            managed={"lane14": {"repo": "work", "number": 15}}).cls == cs.FINISHED,
@@ -403,6 +408,25 @@ check(landed.cls == cs.FINISHED and "(detached)" in landed.evidence and "by patc
       f"finished: a clean detached HEAD squash-merged before main moved on is finished ({landed.cls}: {landed.evidence})")
 cs.apply_findings([landed], worktree_claim.remove_worktree)
 check(not wt12.exists(), "apply: the upstream-patch clean worktree is removed")
+
+# ---- tree carried by an earlier commit on main (fleet-config#2283) --------------
+# wt3 holds several commits, so none matches its squash by patch-id. It takes main
+# in, is squash-merged, and main moves on again.
+
+run_git(wt3, "merge", "-q", "--no-edit", "origin/main", check=check)
+squash3 = run_git(wt3, "commit-tree", "HEAD^{tree}", "-p", "origin/main", "-m", "squash", check=check)
+run_git(work, "reset", "-q", "--hard", squash3, check=check)
+commit(work, "later2.txt")
+run_git(work, "update-ref", "refs/remotes/origin/main", "HEAD", check=check)
+
+carried = judge(wt3, [])
+check(carried.cls == cs.FINISHED and "(detached)" in carried.evidence
+      and f"tree identical to origin/main commit {squash3[:7]}" in carried.evidence,
+      f"finished: a clean tree an earlier default-branch commit carries is finished ({carried.cls}: {carried.evidence})")
+(wt3 / "scratch.txt").write_text("x", encoding="utf-8")
+dirty_3 = judge(wt3, [])
+check(dirty_3.cls == cs.HAS_WORK and "dirty=1" in dirty_3.evidence,
+      f"has-work: a carried tree with an uncommitted change stays has-work ({dirty_3.cls}: {dirty_3.evidence})")
 
 # ---- registered worktrees under any name ----------------------------------------
 # A second root holding one clone, scanned through a junction to it: git records
