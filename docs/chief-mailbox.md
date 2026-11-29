@@ -147,6 +147,25 @@ A failed GitHub Actions run on a fleet repo's default branch is published as one
 
 The dedupe key is `repo` + `run_id`: the producer writes one event per failed run and never a second for the same pair, and the event `id` is the claim and ack key as for every event. Readers render the event as `ci <workflow> failed repo=<repo> sha=<sha7> run=<run_id>` (`-` for any missing field), then a `conclusion=… event=… at=… jobs=… url=…` line, then the excerpt lines. How the chief handles one: `.claude/skills/chief/ci-failed.md`.
 
+#### An adopter's red in the Mac nightly
+
+project-scaffolding's `nightly-mac` workflow runs one job per adopter repo, named after it, and ends green when only an adopter's own tests fail. When the latest finished nightly is green, the producer publishes one `ci-failed` event per failed adopter job, against the adopter. The shape and `kind` are the same; these fields differ in meaning:
+
+| Field | Adopter event |
+|---|---|
+| `repo` | The adopter, not the repo that holds the run. |
+| `workflow` | `nightly-mac`. |
+| `run_id` | The run in project-scaffolding: it does not resolve in the adopter's repo. Events for several adopters can share one. |
+| `run_url` | The adopter's failed job in that run (the run's page when GitHub gives the job no URL). |
+| `head_sha` | `null`: the run's commit is project-scaffolding's, not the tested adopter commit. |
+| `event`, `created_at` | The run's: `schedule` or `workflow_dispatch`, and when it was created. |
+| `conclusion` | `failure`, the job's. |
+| `failed_jobs` | The failed legs, not job names: `Unit`, `WebKit e2e`, `iOS Simulator Mobile Safari smoke`. When no failed step is a leg, every failed step's name. |
+| `excerpt`, `excerpt_source` | Both `null`. |
+| `excerpt_unavailable` | Says which repo holds the run. |
+
+The dedupe pair still holds: one event per adopter and run, so an adopter that stays red gets a new event each night. As for any repo, the first sweep that sees project-scaffolding only records, and a disabled nightly publishes nothing. A red nightly (a scaffold cause or an unknown) is one ordinary event with `repo: "project-scaffolding"`: its jobs are not split into adopter events, even when some adopters failed in it too.
+
 ### Machine events (`kind: "machine-critical"`)
 
 When the local-llm-hub health watch reaches its `act` verdict on a critical metric of a host (ephemeral ports above all), the launcher's health publisher writes one `machine-critical` event, so the chief learns of a machine in trouble when it starts, not when the owner asks. A host is not a worker: `launcher_sid`, `repo`, `number`, `agent` and `dispatch_id` are always `null`, and `excerpt` is omitted. The publisher writes the file and never imports from `hooks/`.
