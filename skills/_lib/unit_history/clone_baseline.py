@@ -11,12 +11,13 @@ same way the burst's hermetic leg builds its tree:
            `baseline-clone`). Each unit's entry becomes the larger of its fresh-clone count and its high
            over this checkout's last `PRIMARY_WINDOW` gate runs, and still only shrinks. A tree-dependent unit fails the refresh by name, both counts shown, and the baseline is
            left as it was. The clone counts are recorded in the hooks state dir
-           against the tree hash the working tree has afterwards, the tree the next gate run sees.
+           against the tree hash the working tree has afterwards and against the entries it wrote.
 
   gate     `gate_verdict` (the acceptance unit `_clone_spawn_parity_check`) reads the run's live spawns. A
            fresh-clone record for this tree exists: a tree-dependent unit fails, naming the clone count and
-           this checkout's count, because the weekly fresh-clone gate would fail it. No record: the spawn baseline changing in this diff fails until a refresh measures it;
-           an unchanged baseline passes and says nothing was compared.
+           this checkout's count, because the weekly fresh-clone gate would fail it. No record for this tree:
+           a spawn baseline changed in this diff is judged by the record of the refresh that wrote it, and
+           fails when no refresh did; an unchanged baseline passes and says nothing was compared.
 
 Tree-dependent means the clone count is above the unit's entry and above every count the unit reached
 in this checkout's last `PRIMARY_WINDOW` gate runs (and this run): a clone count inside that range is
@@ -33,6 +34,7 @@ arguments, 3 a fact could not be established (no clone, no ledger row for the cl
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -81,25 +83,33 @@ def load_records(path: Optional[Path] = None) -> List[dict]:
     return [r for r in rows if isinstance(r, dict) and isinstance(r.get("spawns"), dict)] if isinstance(rows, list) else []
 
 
-def clone_counts_for(tree: Optional[str], path: Optional[Path] = None) -> Optional[Counts]:
-    """The newest fresh-clone counts recorded for `tree`, or None when no refresh measured it."""
-    if not tree:
-        return None
+def units_sha(units: Mapping[str, int]) -> str:
+    """A content hash of a baseline's unit entries, so a refresh's output is recognised on any later tree."""
+    return hashlib.sha256(json.dumps(dict(sorted(units.items()))).encode("utf-8")).hexdigest()
+
+
+def clone_counts_for(tree: Optional[str], path: Optional[Path] = None,
+                     units: Optional[Mapping[str, int]] = None) -> Optional[Counts]:
+    """The newest fresh-clone counts recorded for `tree` or, given `units`, by the refresh that wrote them.
+
+    None when no refresh measured either."""
+    sha = units_sha(units) if units is not None else None
     for row in reversed(load_records(path)):
-        if tree in (row.get("tree"), row.get("clone_tree")):
+        if (tree and tree in (row.get("tree"), row.get("clone_tree"))) or (sha and row.get("units_sha") == sha):
             return {str(u): int(n) for u, n in row["spawns"].items()}
     return None
 
 
-def save_record(tree: str, clone_tree: Optional[str], spawns: Mapping[str, int], path: Optional[Path] = None) -> None:
+def save_record(tree: str, clone_tree: Optional[str], spawns: Mapping[str, int], path: Optional[Path] = None,
+                units: Optional[Mapping[str, int]] = None) -> None:
+    """Record a refresh's clone counts; `units` are the entries it wrote, absent when it wrote none."""
     target = runtime_files.checked(path or records_path())
     rows = load_records(target)[-(KEEP_RECORDS - 1):]
     rows.append({"utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tree": tree,
-                 "clone_tree": clone_tree, "spawns": dict(sorted(spawns.items()))})
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"records": rows}, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(target)
+                 "clone_tree": clone_tree, "spawns": dict(sorted(spawns.items())),
+                 "units_sha": units_sha(units) if units is not None else None})
+    runtime_files.make_dirs(target.parent, parents=True, exist_ok=True)
+    hooks_state.atomic_write_text(target, json.dumps({"records": rows}, indent=1) + "\n")
 
 
 def primary_high(rows: Sequence[dict], label: str = "gate", window: int = PRIMARY_WINDOW) -> Counts:
@@ -199,23 +209,26 @@ def gate_verdict(repo: Path, tree: Optional[str], here: Mapping[str, int], recor
     entries = _units_of(path.read_text(encoding="utf-8")) if path.exists() else None
     if entries is None:
         return None, ["the spawn baseline is missing or does not parse"]
-    clone = clone_counts_for(tree, records)
-    if clone is not None:
-        settings = _settings(repo)
-        high = primary_high(ledger.load() if history is None else history, str(settings.get("label", "gate")))
-        for unit, count in here.items():
-            high[unit] = max(high.get(unit, 0), count)
-        lines = tree_dependent(clone, high, entries, str(settings.get("host_unit", "")))
-        return (False, lines) if lines else (True, [f"{len(clone)} units' fresh-clone counts are within their "
-                                                    f"baselines for this tree"])
-    before, reason = base_units(repo)
-    if before is None:
-        return None, [reason]
-    if before != entries:
-        return False, ["the spawn baseline changed in this diff but no fresh clone measured this tree: run "
-                       "`skills/_lib/unit_history/clone_baseline.py refresh` (add --allow-additions for a new "
-                       "unit) from a committed tree, then commit what it writes"]
-    return True, ["no fresh-clone count for this tree and the spawn baseline is unchanged: not compared"]
+    clone, source = clone_counts_for(tree, records), "this tree"
+    if clone is None:
+        before, reason = base_units(repo)
+        if before is None:
+            return None, [reason]
+        if before == entries:
+            return True, ["no fresh-clone count for this tree and the spawn baseline is unchanged: not compared"]
+        # A changed baseline must be a refresh's output; later edits elsewhere in the tree keep its record.
+        clone, source = clone_counts_for(None, records, entries), "the refresh that wrote this baseline"
+        if clone is None:
+            return False, ["the spawn baseline changed in this diff but no fresh-clone refresh wrote it: run "
+                           "`skills/_lib/unit_history/clone_baseline.py refresh` (add --allow-additions for a new "
+                           "unit) from a committed tree, then commit what it writes"]
+    settings = _settings(repo)
+    high = primary_high(ledger.load() if history is None else history, str(settings.get("label", "gate")))
+    for unit, count in here.items():
+        high[unit] = max(high.get(unit, 0), count)
+    lines = tree_dependent(clone, high, entries, str(settings.get("host_unit", "")))
+    return (False, lines) if lines else (True, [f"{len(clone)} units' fresh-clone counts, from {source}, are "
+                                                f"within their baselines"])
 
 
 def _newest_run(rows: Sequence[dict], seen: set) -> Optional[str]:
@@ -282,12 +295,13 @@ def refresh(repo: Path, allow_additions: bool, gate: Sequence[str] = GATE,
             save_record(tree, clone_tree, clone_counts, records)
         print("refresh: FAIL -- the baseline is unchanged:\n  " + "\n  ".join(over))
         return 1
+    # runtime-write-exempt: the tracked baseline file is the refresh's output, the change a lane commits
     path.write_text(json.dumps({**primary, "units": units}, indent=2) + "\n", encoding="utf-8")
     tree, reason = gate_evidence.tree_hash(repo)
     if not tree:
         print(f"refresh: NOT CONFIRMED -- the baseline was written but the tree could not be hashed ({reason})")
         return 3
-    save_record(tree, clone_tree, clone_counts, records)
+    save_record(tree, clone_tree, clone_counts, records, units)
     print("\n".join(notes + [f"refresh: {len(units)} units from {len(clone_counts)} fresh-clone counts; "
                              f"commit {path.relative_to(repo).as_posix()}"]))
     return 0

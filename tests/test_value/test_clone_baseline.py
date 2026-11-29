@@ -148,7 +148,7 @@ try:
     set_baseline(repo, {**PRIMARY, "new_unit": 1})
     commit(repo, "a baseline taken in the primary checkout")
     ok, lines = cb.gate_verdict(repo, "unmeasured", PRIMARY, records)
-    check(ok is False and "clone_baseline.py refresh" in " ".join(lines),
+    check(ok is False and "no fresh-clone refresh wrote it" in " ".join(lines),
           f"gate: a baseline change no fresh clone measured fails and names the refresh ({ok}: {lines})")
     (repo / ".fleet.toml").write_text(CONFIG.replace('"main"', '"no-such-ref"'), encoding="utf-8")
     ok, lines = cb.gate_verdict(repo, "unmeasured", PRIMARY, records)
@@ -178,6 +178,18 @@ try:
     after, _ = gate_evidence.tree_hash(repo)
     ok, lines = cb.gate_verdict(repo, after, PRIMARY)
     check(ok is True, f"gate: the tree a refresh wrote is measured, and its counts pass ({ok}: {lines})")
+    (repo / "later.txt").write_text("a fix after the refresh\n", encoding="utf-8")
+    commit(repo, "baseline plus a later fix")
+    later, _ = gate_evidence.tree_hash(repo)
+    ok, lines = cb.gate_verdict(repo, later, PRIMARY)
+    check(ok is True and "the refresh that wrote this baseline" in " ".join(lines),
+          f"gate: a later edit keeps the refresh's record, found by the entries it wrote ({ok}: {lines})")
+    set_baseline(repo, {"tree_bound": 13, "steady": 1})
+    commit(repo, "a hand-edited entry")
+    edited, _ = gate_evidence.tree_hash(repo)
+    ok, lines = cb.gate_verdict(repo, edited, PRIMARY)
+    check(ok is False and "no fresh-clone refresh wrote it" in " ".join(lines),
+          f"gate: a hand-edited baseline no refresh wrote fails ({ok}: {lines})")
 finally:
     shutil.rmtree(repo, ignore_errors=True)
     shutil.rmtree(STATE, ignore_errors=True)
