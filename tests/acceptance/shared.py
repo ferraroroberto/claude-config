@@ -31,7 +31,7 @@ sys.path.insert(0, str(HOOKS))
 # Imported for the constant rather than re-spelled as a literal here: the env
 # var name is the hooks' own contract (fleet-config#835), and a rename must
 # break this import instead of silently un-scrubbing the suite's environment.
-from _lib import LAUNCHER_SESSION_ID_ENV_VAR, NO_WINDOW  # noqa: E402
+from _lib import LAUNCHER_SESSION_ID_ENV_VAR, NO_WINDOW, SCHEDULED_RUN_ENV_VAR  # noqa: E402
 
 # The exit code a standalone `tests/test_*.py` suite uses to say "I could not
 # establish my facts" -- distinct from 0 (ran, all passed) and from any other
@@ -134,6 +134,9 @@ def hook_env(extra_env: Dict[str, str] | None = None) -> Dict[str, str]:
     # `claude -p` (a scheduled run, an eval) inherits `sdk-cli`, which makes
     # every launcher-stamped hook treat itself as a nested child.
     env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    # And the scheduled runner's marker: under it a Stop hook allows every turn end
+    # and the indexing hooks spawn nothing.
+    env.pop(SCHEDULED_RUN_ENV_VAR, None)
     env["CLAUDE_SETTINGS_JSON_PATH"] = NO_SETTINGS_JSON
     env["FLEET_CONFIG_ENV_PATH"] = NO_DOTENV
     env["FLEET_NOTIFY_BLOCK_NETWORK"] = "1"

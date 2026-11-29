@@ -166,7 +166,10 @@ def _wire_checks(check: _Checker, tmp: Path) -> None:
     env = {"CLAUDE_HOOKS_STATE_DIR": str(tmp), "APP_LAUNCHER_SESSION_ID": LANE_SID}
     claude = {"hook_event_name": "Stop", "session_id": TRANSCRIPT_SID, "cwd": str(tmp),
               "transcript_path": str(transcript), "stop_hook_active": False}
-    code, _out, err = run("chief_waiter_stop", claude, extra_env=env)
+    # The suite may itself be a scheduled run; its marker must not reach the hook, which
+    # would then allow every turn end.
+    with mock.patch.dict(os.environ, {"FLEET_SCHEDULED_RUN": "1"}):
+        code, _out, err = run("chief_waiter_stop", claude, extra_env=env)
     check("lane_background e2e: Claude payload with a running task -> exit 2, instruction on stderr",
           code == 2 and "bwire" in err, err[:300])
     code, _out, err = run("chief_waiter_stop", {**claude, "stop_hook_active": True}, extra_env=env)
