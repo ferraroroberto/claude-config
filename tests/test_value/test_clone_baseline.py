@@ -164,11 +164,17 @@ try:
     # ---- refresh: with room, the entry becomes the larger count and the next gate on that tree passes ----
     set_baseline(repo, {"tree_bound": 20, "steady": 5, "gone": 4})
     commit(repo, "a baseline with room")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "feat")
+    git(repo, "checkout", "-q", "feat")
+    set_baseline(repo, {"tree_bound": 20, "steady": 1, "gone": 4})
+    commit(repo, "an earlier refresh in this diff saw a lower count for a unit the diff then grew")
     code, out = refresh(repo)
     got = baseline_units(repo)
-    check(code == 0 and got == {"tree_bound": 13, "steady": 2},
+    check(code == 0 and got == {"tree_bound": 13, "steady": 2} and "steady" not in out,
           f"refresh: each entry becomes the larger of the clone count and the checkout's high, shrink-only, "
-          f"and a unit the clone no longer runs is dropped ({code}: {got} {out})")
+          f"and a unit the clone no longer runs is dropped; shrink-only holds against the merge base, not an "
+          f"earlier refresh in the same diff ({code}: {got} {out})")
     units, _ = cb.new_entries({"routed": 298}, {"routed": 3}, {"routed": 298}, False)
     check(units == {"routed": 298}, f"refresh: a suite the clone routed out keeps the ceiling the checkout reached ({units})")
     units, notes = cb.new_entries({}, {"fresh": 4}, {"fresh": 6}, True)

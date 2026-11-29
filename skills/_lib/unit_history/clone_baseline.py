@@ -143,7 +143,9 @@ def new_entries(old: Mapping[str, int], clone: Mapping[str, int], high: Mapping[
 
     The primary high spans `PRIMARY_WINDOW` runs, not the vendored three, so a suite the last few runs routed
     out, or a count at the low end of its noise, keeps the ceiling it really reaches. A unit the clone's full
-    gate no longer runs is dropped; a new one is added only with `allow_additions`."""
+    gate no longer runs is dropped; a new one is added only with `allow_additions`. `old` is the baseline at
+    the merge base, so the entries only shrink against the default branch, and a unit this diff adds is
+    measured again on every refresh rather than held to what an earlier refresh in the same diff saw."""
     units: Counts = {}
     notes: List[str] = []
     for unit in sorted(clone):
@@ -287,7 +289,9 @@ def refresh(repo: Path, allow_additions: bool, gate: Sequence[str] = GATE,
         print(f"refresh: {exc}")
         return 3
     high = primary_high(full, cfg.label)
-    units, notes = new_entries((baseline or {}).get("units", {}), clone_counts, high, allow_additions)
+    base, _ = base_units(repo)
+    old = base if base is not None else (baseline or {}).get("units", {})
+    units, notes = new_entries(old, clone_counts, high, allow_additions)
     over = tree_dependent(clone_counts, high, units, cfg.host_unit)
     if over:
         tree, _ = gate_evidence.tree_hash(repo)
