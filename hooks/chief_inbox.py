@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import sys
 import time
 import uuid
@@ -86,6 +87,12 @@ _CALL_DETAIL_KEYS = ("command", "file_path", "path", "notebook_path", "url", "pa
 
 # A second turn-end from one session inside this window is the same pause.
 TURN_END_DEBOUNCE_SECONDS = 45
+# Cross-repo marks in the inbox (docs/chief-mailbox.md, "Session-end and stop marks"):
+# a session-end was published for this sid; the chief stopped this sid.
+SESSION_END_STAMP = ".session-end-{sid}.stamp"
+STOPPED_STAMP = ".stopped-{sid}.stamp"
+# `SessionEnd` reasons after which the same launcher session goes on.
+CONTINUING_REASONS = frozenset({"clear", "resume"})
 # Image names (lower-case, no extension) that mean "the worker has work running".
 BUSY_CHILD_NAMES = frozenset({
     "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "python", "pythonw", "python3",
@@ -376,6 +383,55 @@ def _debounced(directory: Path, sid: str, now: float) -> bool:
     return False
 
 
+def _marked(mark: Path) -> bool:
+    """True only when ``mark`` is confirmed present; "could not tell" publishes the event."""
+    try:
+        if stat.S_ISREG(mark.stat().st_mode):
+            return True
+        reason = "not a regular file"
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        reason = type(exc).__name__
+    logger.info("ℹ️ chief_inbox: dedupe not established, %s unreadable (%s) -- event kept", mark.name, reason)
+    return False
+
+
+def _suppressed(directory: Path, sid: str, event: str, final: bool) -> bool:
+    """True when this event is not news: the chief stopped the sid, or its end is already published."""
+    if _marked(directory / STOPPED_STAMP.format(sid=sid)):
+        logger.info("ℹ️ chief_inbox: %s for %s skipped -- the chief stopped this session", event, sid)
+        return True
+    if final and _marked(directory / SESSION_END_STAMP.format(sid=sid)):
+        logger.info("ℹ️ chief_inbox: %s for %s skipped -- its session-end is already published", event, sid)
+        return True
+    return False
+
+
+def _after_publish(target: Path, sid: str, event: str, final: bool) -> Optional[Path]:
+    """Stamp a published session-end, and take the event back when a stop landed meanwhile.
+
+    ``stop`` marks, then sweeps; re-reading the mark here closes the gap where
+    the first read missed the mark and the sweep missed the file. The stamp
+    follows the publish, so a failed write never hides an end.
+    """
+    directory = target.parent
+    if final:
+        try:
+            runtime_files.save_text(directory / SESSION_END_STAMP.format(sid=sid), "", encoding="utf-8")
+        except OSError as exc:
+            logger.info("ℹ️ chief_inbox: session-end stamp not written (%s)", exc)
+    if not _marked(directory / STOPPED_STAMP.format(sid=sid)):
+        return target
+    try:
+        target.unlink()
+    except OSError as exc:  # claimed meanwhile, or held: the chief reads one event too many
+        logger.info("ℹ️ chief_inbox: %s for %s not taken back (%s)", event, sid, exc)
+        return target
+    logger.info("ℹ️ chief_inbox: %s for %s taken back -- the chief stopped this session", event, sid)
+    return None
+
+
 def record(payload: Dict[str, Any], event: str, default_agent: str = "claude", *,
            kind: Optional[str] = None, prompt: Optional[str] = None) -> Optional[Path]:
     """Write one inbox event for this session's ``event``; the file, or ``None``.
@@ -395,6 +451,11 @@ def record(payload: Dict[str, Any], event: str, default_agent: str = "claude", *
         return None
     if row is None:
         return None
+    directory = inbox_dir()
+    worker_end = kind is None and event in KINDS
+    final = worker_end and event == SESSION_END and payload.get("reason") not in CONTINUING_REASONS
+    if worker_end and _suppressed(directory, sid, event, final):
+        return None
     agent = (os.environ.get("APP_LAUNCHER_AGENT", "").strip().lower()
              or _lib.payload_agent(payload) or default_agent)
     now = datetime.now(timezone.utc)
@@ -413,7 +474,6 @@ def record(payload: Dict[str, Any], event: str, default_agent: str = "claude", *
         **(excerpt_fields(payload) if prompt is None else
            {"excerpt": prompt[:NEEDS_INPUT_EXCERPT_CHARS], "excerpt_source": "prompt"}),
     }
-    directory = inbox_dir()
     directory.mkdir(parents=True, exist_ok=True)
     if event == TURN_END and kind is None:
         if _debounced(directory, sid, time.time()):
@@ -428,7 +488,7 @@ def record(payload: Dict[str, Any], event: str, default_agent: str = "claude", *
     # Every event shares one temp stem, so the next writer's age sweep can
     # find a hard-killed writer's orphan (each target name is unique).
     _lib.atomic_write_text(target, json.dumps(entry), temp_stem=directory / "event")
-    return target
+    return _after_publish(target, sid, event, final) if worker_end else target
 
 
 def record_safely(payload: Dict[str, Any], event: str, default_agent: str = "claude") -> None:

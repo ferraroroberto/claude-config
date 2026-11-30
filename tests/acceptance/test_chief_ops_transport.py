@@ -181,8 +181,9 @@ check(code == 2 and out.startswith("UNREACHABLE=") and "UNCONFIRMED" not in out 
 srv = Launcher(boards=(ALIVE,))
 try:
     code, out, err = run("stop", SID, "--base-url", srv.url)
-    check(code == 0 and out == f"STOPPED sid={SID} mode=quit\nPLAN_LANE=none\n" and err == "",
-          f"stop: the success line is unchanged, then the plan-lane line (got {code}, {out!r}, {err!r})")
+    check(code == 0 and out == f"STOPPED sid={SID} mode=quit\nSTOP_MARK=written swept=0 unread=0\nPLAN_LANE=none\n"
+          and err == "",
+          f"stop: the success line is unchanged, then the stop-mark and plan-lane lines (got {code}, {out!r}, {err!r})")
     code, out, _ = run("board", "--base-url", srv.url)
     check(code == 0 and "fleet-config: working" in out and err == "" and "UNCONFIRMED" not in out,
           f"board: the success output is unchanged (got {out!r})")

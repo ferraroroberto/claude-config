@@ -47,6 +47,11 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "an unacked claim after the stale window (injected clock), the "
      "file-name pending count docs/chief-mailbox.md defines, two racing "
      "readers, and the dispatch_id row field (fleet-config#1455)"),
+    ("chief_stop_mark", "chief_ops/test_stop_mark.py",
+     "one session-end per session and none after a confirmed chief stop -- "
+     "the session-end stamp and stop mark through the real hook and "
+     "`chief_ops.py stop`, the sweep of unclaimed events, an unexpected "
+     "death and an unreadable mark still waking the chief (fleet-config#2350)"),
     ("chief_ops_board", "chief_ops/test_board_and_delivery.py",
      "the fleet chief's board reading -- repo occupancy, the alive-worker "
      "count, find_chief -- and `steer_delivery.py`, the say --verify "
