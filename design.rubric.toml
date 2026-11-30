@@ -33,7 +33,7 @@
 # metrics.json, every evaluate output and every filed finding.
 
 [meta]
-version = "1.43.0"   # per-bump history: git log -- design.rubric.toml, and the issues/PRs it cites
+version = "1.44.0"   # per-bump history: git log -- design.rubric.toml, and the issues/PRs it cites
 seeded_from = "app-launcher rendered audit, 2026-09-21 (fleet-config#962)"
 
 [weights]
@@ -175,7 +175,7 @@ fail_when = "gt"
 threshold = 0
 severity = "P2"
 owner = "app"
-standard = "design.md typography: every class of label (buttons, tabs, menu items, headings, stat labels) is cased one way across the whole app, sentence case throughout or title case throughout; the J-08 ratchet (fleet-config#1365)"
+standard = "design.md typography: every class of label (buttons, tabs, menu items, headings, stat labels) is cased one way across the whole app, sentence case throughout or title case throughout, and an acronym or brand opening a label on a capital (PRs, API, PC) is its capital first letter; the J-08 ratchet (fleet-config#1365)"
 fix_template = "{count} labels on {screen} are cased unlike the rest of their kind in the app ({sample}); set every label of that kind in one casing."
 mockup = "none"
 
@@ -649,10 +649,10 @@ fail_when = "gt"
 threshold = 0
 severity = "P2"
 owner = "app"
-standard = "design.md icon-button and capture control: a glyph-only control is a conventional glyph (close, search, settings, add, chevron, menu, edit, delete, copy, refresh, play, stop), is a row verb drawn with its one glyph from the action-row glyph map (`verb_glyphs`: the verb's name and the sprite glyph it carries; fleet-config#1428), or sits beside a text label that names it, otherwise it is a labelled pill; the J-05 ratchet (fleet-config#1366)"
+standard = "design.md icon-button and capture control: a glyph-only control is a conventional glyph (close, search, settings, add, chevron, menu, edit, delete, copy, refresh, play, stop), is a verb drawn with its one glyph from the action-row glyph map (`verb_glyphs`: the verb's name and the sprite glyph it carries, the keyboard-keys button included; fleet-config#1428), is a named segment of a segmented control (a tablist other than the primary one, a radiogroup, `.segmented`, or a role=group of aria-pressed buttons with one pressed), or sits beside a text label that names it, otherwise it is a labelled pill; the J-05 ratchet (fleet-config#1366)"
 fix_template = "{count} icon-only controls on {screen} have no label beside them and a name that is not a conventional glyph's ({sample}); give each a visible label (a labelled pill) or a conventional glyph."
 mockup = "none"
-params = { conventional = "\\b(?:close|dismiss|cancel|search|find|settings|preferences|gear|add|new|create|plus|chevron|back|next|previous|forward|up|down|left|right|raise|lower|increase|decrease|minus|zoom|expand|collapse|menu|more|options|actions|edit|rename|pencil|delete|remove|trash|clear|copy|refresh|reload|retry|play|pause|stop|send|share|download|upload|save|filter|help|info|mic|microphone|record|camera|calendar|home|theme|(?:dark|light) mode|to (?:dark|light))\\b", verb_glyphs = { live = "video", wake = "power", start = "play", run = "play", stop = "square", find = "search", move = "calendar", complete = ["circle", "check"], launch = "rocket", attach = "paperclip", about = "info", open = "external", dictate = "mic" } }
+params = { conventional = "\\b(?:close|dismiss|cancel|search|find|settings|preferences|gear|add|new|create|plus|chevron|back|next|previous|forward|up|down|left|right|raise|lower|increase|decrease|minus|zoom|expand|collapse|menu|more|options|actions|edit|rename|pencil|delete|remove|trash|clear|copy|refresh|reload|retry|play|pause|stop|send|share|download|upload|save|filter|help|info|mic|microphone|record|camera|calendar|home|theme|(?:dark|light) mode|to (?:dark|light))\\b", verb_glyphs = { live = "video", wake = "power", start = "play", run = "play", stop = "square", find = "search", move = "calendar", complete = ["circle", "check"], launch = "rocket", attach = "paperclip", about = "info", open = "external", dictate = "mic", keys = "keyboard", keyboard = "keyboard" } }
 
 [[rules]]
 id = "COMP-10"
@@ -836,7 +836,7 @@ screens = "all"
 
 [[judgment]]
 id = "J-05"
-question = "Is every icon-only control (a button showing no visible text) either a conventional glyph whose meaning is fixed by convention (close X, search magnifier, settings gear, plus, chevron, menu, pencil, trash, copy, refresh, play, stop) or placed directly beside a text label that names its object? Answer no if any icon-only control shows a non-conventional glyph with no adjacent label. A control whose accessible name is not a conventional glyph's and that has no text beside it is measured as COMP-09 and is not raised here; answer no only for what that cannot see, such as a control named like a conventional glyph (a Close button) that draws another glyph. Answer na if no screen has an icon-only control."
+question = "Is every icon-only control (a button showing no visible text) either a conventional glyph whose meaning is fixed by convention (close X, search magnifier, settings gear, plus, chevron, menu, pencil, trash, copy, refresh, play, stop, or a keyboard for the keyboard-keys button), a segment of a segmented control (one choice among peers on one track, each with an accessible name), or placed directly beside a text label that names its object? Answer no if any icon-only control shows a non-conventional glyph with no adjacent label. A control whose accessible name is not a conventional glyph's and that has no text beside it is measured as COMP-09 and is not raised here; answer no only for what that cannot see, such as a control named like a conventional glyph (a Close button) that draws another glyph. Answer na if no screen has an icon-only control."
 maps_to = ["A11Y-01", "COMP-01", "COMP-09"]
 screens = "all"
 

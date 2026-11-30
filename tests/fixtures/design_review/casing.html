@@ -2,7 +2,8 @@
 <!-- Static fixture for TYPE-05 (capitals typed in the markup) and TYPE-06 (one class of label cased two ways),
      fleet-config#1365. Walked at the desktop leg (1440x900) once per case, `?case=` picking the page; each has two tabs.
        ok     sentence case throughout, a language chip ES and an acronym button PDF, a data heading in a list row
-              whose casing differs from its sibling (row content is data, never measured), a capitalised proper noun
+              whose casing differs from its sibling (row content is data, never measured), labels that open on an acronym (PRs and jobs, API tokens,
+              PC load: sentence case), a capitalised proper noun
               (Translate to English), a row of a name and an action (Instructions + View) and a reading with a digit
               (no transcript, 0 words)                                                              -> no caps, no clash
        caps   RECORD and EXPORT PDF buttons and a SETTINGS heading typed in capitals; PDF, ES and the
@@ -29,7 +30,8 @@
   const PAGES = {
     ok: [
       ['Recordings', '<h2>Recent takes</h2><button type="button">Start recording</button> <button type="button">PDF</button>'
-        + ' <button type="button">ES</button><span class="stat-label">Running jobs</span><ul><li><h3>Buy milk</h3></li><li><h3>call Anna</h3></li></ul>'],
+        + ' <button type="button">ES</button> <button type="button">PRs and jobs</button> <button type="button">API tokens</button>'
+        + ' <button type="button">PC load</button><span class="stat-label">Running jobs</span><ul><li><h3>Buy milk</h3></li><li><h3>call Anna</h3></li></ul>'],
       ['Options', '<h2>Text size</h2><button type="button">Copy text</button><span class="stat-label">Failed jobs</span>'
         + '<button type="button">Translate to English</button><button type="button"><span>Instructions</span> <span>View</span></button>'
         + '<button type="button">(no transcript) 0 words</button>'],
