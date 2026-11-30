@@ -483,6 +483,10 @@ for vague in ("t", "TBD", "see the issue", "decide which way"):
 fake = FakeGh()
 code, out = run(["mark", "demo#7", "--kind", "validate-after", "--reason", "r", "--try", "t", *STEP], fake)
 check(code == 0, "the concrete-action bar is for before-start marks only")
+# "ask <someone>" alone says nothing, whoever it names; inside a concrete step it is just words.
+for ask in ("ask the owner", "Ask someone."):
+    check(block.vague_text(ask) is not None, f"{ask!r} is a placeholder")
+check(block.vague_text("ask the owner which mic is plugged in") is None, "a sentence that opens with ask is not one")
 
 with tempfile.TemporaryDirectory() as tmp:
     draft = Path(tmp) / "draft.md"

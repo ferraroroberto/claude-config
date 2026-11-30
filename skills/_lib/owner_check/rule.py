@@ -1,4 +1,4 @@
-"""The deterministic owner-check rule: does this work need Roberto, and why.
+"""The deterministic owner-check rule: does this work need the owner, and why.
 
 Pure: no `gh`, no git, no clock. The inputs are the issue's type labels, its title,
 its body (only for the explicit `Owner validation:` line), the PR's changed files
@@ -7,7 +7,7 @@ reasons; an explicit `none` in the issue cannot suppress one, so a drafting slip
 never hides real owner work.
 
 Self-verification comes first. Whatever the lane proved in its own session needs
-nobody. What it could not prove needs Roberto only through a named criterion and
+nobody. What it could not prove needs the owner only through a named criterion and
 one owner-only class (`OWNER_CLASSES`); a generic "could not verify" is no reason.
 A live-only title word asks him only while no in-session proof exists, and a
 live-input path in the diff always does. A new page or view is browser-provable, so
