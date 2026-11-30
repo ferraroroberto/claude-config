@@ -305,7 +305,10 @@ check(_page_sections <= _cited, f"every leaf section of the skill-authoring page
 vendors = {c["vendor"] for c in AUD.values()} | {"shared", "conflict"}
 check(all(v["vendor"] in vendors and v["file"] in ("any", "claude-md", "skill", "skill-ref") and v["tier"] in ("easy", "hard")
           for v in RULES.values()), "every rule carries a known vendor tag, file scope and tier")
-check(list(RULES) == [f"R-{i:02d}" for i in range(1, len(RULES) + 1)], "rule ids are sequential")
+# A retired number is never reused, so the gaps are listed here and nothing else may be missing.
+RETIRED_RULES = {"R-29", "R-32", "R-33"}
+_numbered = [f"R-{i:02d}" for i in range(1, len(RULES) + len(RETIRED_RULES) + 1)]
+check(list(RULES) == [r for r in _numbered if r not in RETIRED_RULES], "rule ids are sequential apart from the retired ones")
 
 for sid_, s in CFG["sources"].items():
     check(s.get("role") in ("index", "hub", "per-model", "instruction-files", "changelog"), f"{sid_}: known role")
