@@ -279,7 +279,7 @@ def _iss(title="Lock out after six wrong passwords", labels=("enhancement",), bo
 
 
 def _re(item, issue, files=()):
-    return reclassify.reclassify(item, issue, lambda pr: list(files))
+    return reclassify.reclassify(item, issue, lambda repo, pr: list(files))
 
 
 v = _re(_item(backfill.BACKFILL_REASON), _iss())
@@ -698,6 +698,39 @@ code, out = run(["finish", f"{github.OWNER}/demo#7", "--pr", "9", "--verified", 
 check(code == 0 and "OWNER_CHECK=none" in out and all(
         c[c.index("--repo") + 1] == f"{github.OWNER}/demo" for c in fake.calls if "--repo" in c),
       f"finish takes the qualified ref too ({code}, {out}, {fake.calls})")
+
+# ---- the PR may be in another repo than its issue (fleet-config#2340)
+def pr_reads(fake):
+    return [a for c in fake.calls if c[0] == "api" for a in c if a.startswith("repos/")]
+
+
+for spelled in ("other#9", f"{github.OWNER}/other#9"):
+    fake = FakeGh(issue(), "modified\tsrc/app.py\n")
+    code, out = run(["finish", "demo#7", "--pr", spelled, "--verified", "no", "--gap", "device:the mic level moves",
+                     "--try", "open it", *STEP], fake)
+    check(code == 1 and pr_reads(fake) == [f"repos/{github.OWNER}/other/pulls/9/files", f"repos/{github.OWNER}/other/pulls/9"],
+          f"finish --pr {spelled} reads the PR from its own repo ({code}, {out}, {fake.calls})")
+    check({c[c.index("--repo") + 1] for c in fake.calls if "--repo" in c} == {f"{github.OWNER}/demo"},
+          f"the issue is still read and written in its own repo ({fake.calls})")
+    check(bool(fake.comments) and block.parse_block(fake.comments[0])["proof"] == [f"https://github.com/{github.OWNER}/other/pull/9"],
+          f"the proof link is the PR's repo ({fake.comments})")
+
+FAR_PROOF = "https://github.com/ferraroroberto/other/pull/9"
+seen: list = []
+reclassify.reclassify(_item("adds a new page or view (x.html)", proof=(FAR_PROOF,)), _iss(),
+                      lambda repo, pr: seen.append((repo, pr)) or [])
+check(seen == [("other", 9)], f"reclassify reads the diff from the proof link's repo, got {seen}")
+
+far_issue = issue(labels=("chore", "needs-validation"))
+far_issue["closedByPullRequestsReferences"] = [{"url": FAR_PROOF}]
+fake = FakeGh(far_issue)
+original = github._gh
+github._gh = fake
+try:
+    repair.repair_one({"repo": "demo", "number": 7, "kind": block.VALIDATE_AFTER, "ref": "demo#7"}, False, "2026-11-30")
+finally:
+    github._gh = original
+check(pr_reads(fake) == [], f"repair never quotes another repo's PR into the issue, got {fake.calls}")
 
 for bad in ("demo", "demo#", "#7", "demo#x", "a/b/demo#7", "/demo#7", f"{github.OWNER}/#7"):
     try:

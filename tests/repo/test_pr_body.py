@@ -48,6 +48,30 @@ check(rules(CLEAN.replace("Closes #7", "Part of #7"), refs=(7,)) == ([], []), "G
 msg = pb.evaluate(CLEAN, closing=[9], issue=7, verdicts=[], gate_state="FRESH", allow_images=False)[0][0]
 check("#9" in msg and "#7" in msg and "Part of" in msg, "the closing-refs refusal names the issue closed, the expected one and the fix")
 
+# --- an issue in another repo is named in full; GitHub's refs carry their repo (fleet-config#2340)
+FAR = "o/scaffold#7"
+
+
+def far(line: str, refs=()):
+    return rules(CLEAN.replace("Closes #7", line), refs=refs, issue=FAR)[0]
+
+
+check(far("Part of o/scaffold#7") == [], "a cross-repo Part-of naming owner/name#N passes")
+check(far("Progresses https://github.com/o/scaffold/issues/7") == [], "a cross-repo Progresses naming the issue URL passes")
+check(far("Part of O/Scaffold#7") == [], "the repo slug matches without regard to case")
+for label, line in (("a bare #N", "Part of #7"), ("a bare #N beside the full one", "Part of o/scaffold#7\nPart of #7"),
+                    ("another repo", "Part of o/other#7"), ("a longer number", "Part of o/scaffold#70"),
+                    ("a bare closing line GitHub did not take", "Closes #7")):
+    check(far(line) == ["closing-refs"], f"cross-repo, {label}: refused")
+msg = pb.evaluate(CLEAN.replace("Closes #7", "Part of #7"), closing=[], issue=FAR, verdicts=[], gate_state="FRESH",
+                  allow_images=False)[0][0]
+check("`Part of o/scaffold#7`" in msg, "the refusal of a bare #N prints the full reference")
+check(far("Closes o/scaffold#7", refs=(FAR,)) == [], "a PR GitHub sees closing exactly the cross-repo issue passes")
+check(far("Part of o/scaffold#7", refs=(7,)) == ["closing-refs"], "closing this repo's #N is not closing the cross-repo issue")
+check(far("Closes o/scaffold#7", refs=(FAR, 9)) == ["closing-refs"], "closing the cross-repo issue plus another is refused")
+check(rules(CLEAN, refs=("o/other#7",))[0] == ["closing-refs"], "another repo's #7 is not this repo's #7")
+check(rules(CLEAN.replace("Closes #7", "Part of o/app#7"), refs=())[0] == ["closing-refs"], "a same-repo issue still takes the bare form")
+
 # --- images
 for label, snippet in (("markdown image", "![shot](https://example.com/a.png)"),
                        ("html img", '<img src="a.png" width="300">'),
@@ -147,12 +171,27 @@ check(sorted(set(rules(multi, refs=(9,))[0])) == ["attribution", "closing-refs",
       "each violated rule is reported")
 
 # --- reading the PR: an unreadable PR is NOT CONFIRMED, never a pass
-good = json.dumps({"body": CLEAN, "closingIssuesReferences": [{"number": 7}]})
-check(pb.parse_pr(good) == (CLEAN, [7]), "a PR payload parses to body and closing issue numbers")
-check(pb.parse_pr(json.dumps({"body": CLEAN, "closingIssuesReferences": []})) == (CLEAN, []), "an empty closing list is a real, empty answer")
-for label, raw in (("not json", "oops"), ("no closing key", json.dumps({"body": CLEAN})),
-                   ("closing not a list", json.dumps({"body": CLEAN, "closingIssuesReferences": None})),
-                   ("no body key", json.dumps({"closingIssuesReferences": []})),
+PR_URL = "https://github.com/o/app/pull/5"
+
+
+def ref(number: int, repo: str = "o/app") -> dict:
+    owner, name = repo.split("/")
+    return {"number": number, "repository": {"name": name, "owner": {"login": owner}}}
+
+
+def payload(body: str = CLEAN, refs=(ref(7),)) -> str:
+    return json.dumps({"url": PR_URL, "body": body, "closingIssuesReferences": list(refs)})
+
+
+good = payload()
+check(pb.parse_pr(good) == (CLEAN, "o/app", [7]), "a PR payload parses to body, its repo and the closing refs")
+check(pb.parse_pr(payload(refs=())) == (CLEAN, "o/app", []), "an empty closing list is a real, empty answer")
+check(pb.parse_pr(payload(refs=(ref(7, "O/Scaffold"), ref(9)))) == (CLEAN, "o/app", [FAR, 9]),
+      "a closing ref in another repo keeps its repo")
+for label, raw in (("not json", "oops"), ("no closing key", json.dumps({"url": PR_URL, "body": CLEAN})),
+                   ("closing not a list", json.dumps({"url": PR_URL, "body": CLEAN, "closingIssuesReferences": None})),
+                   ("no body key", json.dumps({"url": PR_URL, "closingIssuesReferences": []})),
+                   ("no PR url", json.dumps({"body": CLEAN, "closingIssuesReferences": []})),
                    ("not an object", "[]")):
     try:
         pb.parse_pr(raw)
@@ -180,32 +219,32 @@ def run_main(pr_stdout: str, returncode: int = 0, extra=(), gate=("FRESH", "ok")
 
 code, out = run_main(good)
 check(code == 0 and "PR_BODY=pass" in out, "main passes a clean PR with exit 0")
-code, out = run_main(json.dumps({"body": CLEAN, "closingIssuesReferences": []}))
+code, out = run_main(payload(refs=()))
 check(code == 1 and "PR_BODY=refused" in out and "REFUSED closing-refs:" in out, "main refuses with exit 1 and a REFUSED line per finding")
 code, out = run_main("", returncode=1)
 check(code == 3 and "PR_BODY=not_confirmed" in out and "pass" not in out.replace("not_confirmed", ""), "a failed gh read exits 3 as NOT CONFIRMED")
 code, out = run_main("garbage")
 check(code == 3 and "PR_BODY=not_confirmed" in out, "an unparseable gh answer exits 3")
-code, out = run_main(json.dumps({"body": CLEAN + "\n- [x] Gate green\n", "closingIssuesReferences": [{"number": 7}]}), gate=("UNKNOWN", "hash failed"))
+code, out = run_main(payload(CLEAN + "\n- [x] Gate green\n"), gate=("UNKNOWN", "hash failed"))
 check(code == 3 and "PR_BODY=not_confirmed" in out, "main exits 3 when a ticked gate box cannot be confirmed")
-code, out = run_main(json.dumps({"body": CLEAN + "\n![x](y.png)\n", "closingIssuesReferences": [{"number": 7}]}), extra=["--allow-images"])
+code, out = run_main(payload(CLEAN + "\n![x](y.png)\n"), extra=["--allow-images"])
 check(code == 0, "--allow-images lifts only the image rule")
 with tempfile.TemporaryDirectory() as tmp:
     verdicts = Path(tmp) / "v.json"
     verdicts.write_text(json.dumps(DONE), encoding="utf-8")
-    code, out = run_main(json.dumps({"body": box_done, "closingIssuesReferences": [{"number": 7}]}), extra=["--verdicts", str(verdicts)])
+    code, out = run_main(payload(box_done), extra=["--verdicts", str(verdicts)])
     check(code == 0, "main reads the acceptance verdicts file")
     verdicts.write_text("not json", encoding="utf-8")
-    code, out = run_main(json.dumps({"body": box_done, "closingIssuesReferences": [{"number": 7}]}), extra=["--verdicts", str(verdicts)])
+    code, out = run_main(payload(box_done), extra=["--verdicts", str(verdicts)])
     check(code == 3 and "PR_BODY=not_confirmed" in out, "an unreadable verdicts file is NOT CONFIRMED when a box needs it")
 
 # --- main wires the issue's labels and the red record into the red-first rule
-bug_pr = json.dumps({"body": CLEAN, "closingIssuesReferences": [{"number": 7}]})
+bug_pr = payload()
 code, out = run_main(bug_pr, labels=("bug", "p1"), red=("MISSING", "no recorded failing run for red"))
 check(code == 1 and "PR_BODY=refused" in out and "REFUSED red-first:" in out, "main refuses a bug PR without a red record")
 code, out = run_main(bug_pr, labels=("bug",), red=("RED", "ok"))
 check(code == 0 and "PR_BODY=pass" in out, "main passes a bug PR with a red record")
-code, out = run_main(json.dumps({"body": CLEAN + "\n" + EXEMPT + "\n", "closingIssuesReferences": [{"number": 7}]}), labels=("bug",), red=("MISSING", "x"))
+code, out = run_main(payload(CLEAN + "\n" + EXEMPT + "\n"), labels=("bug",), red=("MISSING", "x"))
 check(code == 0 and run_main.red_calls == 0, "main passes an exempt bug PR without reading the red record")
 code, out = run_main(bug_pr, labels=("enhancement",), red=("MISSING", "x"))
 check(code == 0 and run_main.red_calls == 0, "main never reads the red record for a non-bug issue")
@@ -215,6 +254,36 @@ code, out = run_main(bug_pr, labels=ValueError("HTTP 502"))
 check(code == 3 and "PR_BODY=not_confirmed" in out and "labels" in out, "main exits 3 when the issue's labels cannot be read")
 code, out = run_main(bug_pr, labels=("bug",), red=("SAME_TREE", "x"), extra=["--red-label", "red-2"])
 check(code == 1 and "REFUSED red-first:" in out, "main refuses a same-tree red record")
+
+# --- main reads the labels from the issue's own repo, the PR from --repo (fleet-config#2340)
+def gh_calls(issue: str, pr_stdout: str):
+    calls: list = []
+
+    def fake(args, **_kwargs):
+        calls.append(list(args))
+        out = pr_stdout if args[0] == "pr" else json.dumps({"labels": []})
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+
+    with mock.patch.object(pb, "run_gh", side_effect=fake), \
+         mock.patch.object(pb.gate_evidence, "mac_nightly_state", return_value=("none", [], "")), \
+         mock.patch("builtins.print"):
+        code = pb.main(["--pr", "5", "--repo", "o/app", "--issue", issue])
+    return code, {c[0]: c[c.index("--repo") + 1] for c in calls}
+
+
+code, repos = gh_calls("o/scaffold#7", payload(CLEAN.replace("Closes #7", "Part of o/scaffold#7"), refs=()))
+check((code, repos) == (0, {"pr": "o/app", "issue": "o/scaffold"}), f"a cross-repo issue's labels come from its own repo ({code}, {repos})")
+code, repos = gh_calls("7", payload())
+check((code, repos) == (0, {"pr": "o/app", "issue": "o/app"}), f"a bare --issue is read from the PR's repo ({code}, {repos})")
+code, repos = gh_calls("o/app#7", payload())
+check((code, repos) == (0, {"pr": "o/app", "issue": "o/app"}), f"naming the PR's own repo is the same-repo case ({code}, {repos})")
+for bad in ("app#7", "#7", "o/app#", "o/app#x", "seven"):
+    try:
+        with mock.patch("sys.stderr"):
+            pb.main(["--pr", "5", "--issue", bad])
+        check(False, f"--issue {bad} must be refused")
+    except SystemExit as exc:
+        check(exc.code == 2, f"--issue {bad} is a usage error, not a read")
 
 # --- mac-nightly (fleet-config#2296): the line follows what the gate printed, and nothing else
 PROBES = ["src/ports.py", "src/proc/ps.py"]

@@ -20,7 +20,6 @@ from owner_check import backfill, block, github
 REPAIR_REASON = "Labelled for an owner check with no note on record"
 
 _UNTICKED = re.compile(r"^\s*[-*] \[ \] +(\S.*?)\s*$")
-_PR_URL = re.compile(r"/pull/(\d+)$")
 _MAX_ITEMS = 3
 _MAX_ITEM_CHARS = 160
 
@@ -65,9 +64,10 @@ def repair_one(item: Dict[str, Any], apply: bool, today: str) -> str:
         return f"REPAIR skipped {item['ref']} reason=already readable or no longer labelled"
     bodies = [("issue", issue["body"])]
     for url in issue["prs"]:
-        m = _PR_URL.search(url)
-        if m:
-            bodies.append(("pr", github.pr_body(repo, int(m.group(1)))))
+        found = github.pr_of_url(url)
+        # Only the issue's own repo is quoted: another repo may be private, and the note is a comment.
+        if found and found[0] == repo:
+            bodies.append(("pr", github.pr_body(*found)))
     built = build_try(kind, bodies)
     if built is None:
         return f"REPAIR unbuildable {item['ref']} reason=a {kind} note needs a concrete owner action and none is on the issue"
