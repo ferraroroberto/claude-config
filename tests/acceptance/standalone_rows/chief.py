@@ -42,6 +42,12 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "renders a cap-raised event (old/new, a non-integer bound as -), "
      "count and ack it like every kind, and leave worker lines unchanged "
      "(fleet-config#1839)"),
+    ("chief_reminders", "chief_ops/test_chief_reminders.py",
+     "the chief's follow-up reminders -- `plan remind` refusing malformed "
+     "input with nothing written, `plan fire-reminders` publishing one event "
+     "per due reminder (repeated, racing and crashed evaluations included) and "
+     "reporting unreadable run facts as unknown, and the reminder event "
+     "through the real inbox (fleet-config#2351)"),
     ("chief_mailbox", "chief_ops/test_chief_mailbox.py",
      "the chief mailbox v2 reader -- claim into .claimed/, ack, re-offer of "
      "an unacked claim after the stale window (injected clock), the "

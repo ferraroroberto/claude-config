@@ -27,7 +27,6 @@ import enum
 import json
 import re
 import subprocess
-import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,7 +34,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import git_run
 from fleet_core.hooks_state import state_dir
-from fleet_core.state_rows import iso_z, utc_now, write_rows
+from fleet_core.state_rows import iso_z, utc_now
 
 from . import launcher, mailbox, switches
 from .heal import load_ledger, parse_ref, update_ledger
@@ -241,14 +240,8 @@ def fetch_open_titles(repo: str) -> Tuple[Optional[List[str]], str]:
 
 
 def write_event(event: Dict[str, Any]) -> Path:
-    """Publish `event` into the chief inbox as `<ms>-<id>.json`, atomically (docs/chief-mailbox.md).
-
-    `write_rows` creates the directory and writes through a `.<name>.<random>.tmp` sibling that
-    `os.replace` lands, so a reader never sees a partial file.
-    """
-    target = mailbox.chief_inbox_dir() / f"{time.time_ns() // 1_000_000}-{event['id']}.json"
-    write_rows(target, event)
-    return target
+    """Publish `event` into the chief inbox (docs/chief-mailbox.md)."""
+    return mailbox.write_event(mailbox.chief_inbox_dir(), event)
 
 
 # ---- ledger -------------------------------------------------------------------------
