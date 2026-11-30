@@ -23,8 +23,16 @@ could hit by hand.
   shipped, what's parked and why, decisions and their reasoning, what each
   in-flight worker was last told, what's waiting on Roberto. Update it at
   natural checkpoints (finishing a batch, a significant decision, whenever you
-  sense you're context-heavy) with the Write tool.
-- A `SessionStart` hook (`hooks/chief_handover_sessionstart.py`) hands that log
+  sense you're context-heavy). **Append only**: add each checkpoint at the end and
+  never rewrite, reorder or delete earlier text.
+- **Two files.** The weekly `/handover-distill` Job folds the log into
+  `chief-handover-current.md` (in-flight lanes, parked items, waiting on the owner,
+  standing decisions) and archives the log's bytes under `chief-handover-archive/`.
+  Never write those, or the sidecar, by hand. A log edited in place falls back to
+  its own tail. For anything older than what you were handed, read the archive it
+  names ([docs](E:/automation/fleet-config/docs/skills/handover-distill.md)).
+- A `SessionStart` hook (`hooks/chief_handover_sessionstart.py`) hands the current
+  state plus what the log gained since (its `Source:` line says which source you got)
   back to you automatically on every session start — a fresh boot, a resume, or
   continuing after a compaction — so you never have to go read it yourself.
   **Live Board/GitHub state always wins on facts**; the log is the only thing

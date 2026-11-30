@@ -13,6 +13,10 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the chief inbox's writer -- Claude/Codex/Pi turn-end and exit through "
      "the real adapter hooks, managed vs human-started vs undetermined -- "
      "against a temp state dir (fleet-config#999)"),
+    ("handover_distill", "chief_ops/test_handover_distill.py",
+     "the chief handover distill -- a byte-identical archive, an unchanged live "
+     "log, atomic publish, each busy and unknown skip, and what the real "
+     "SessionStart hook hands back from a good, missing or bad pair"),
     ("chief_needs_input", "chief_ops/test_chief_needs_input.py",
      "a chief-managed worker's needs-input through the mailbox -- Claude's "
      "permission_prompt and Codex's PermissionRequest each write one "
