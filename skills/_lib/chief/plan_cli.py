@@ -21,9 +21,11 @@ from chief_plan import (
     QueueStatus,
     add_item,
     add_question,
+    add_reminder,
     add_waiting,
     clear_waiting,
     drop_lane,
+    drop_reminder,
     load,
     move_item,
     plan_file,
@@ -35,7 +37,7 @@ from chief_plan import (
     update,
 )
 
-from chief import journal, lane_rows
+from chief import journal, lane_rows, reminders
 
 
 def _summary(doc: Dict[str, Any]) -> str:
@@ -165,9 +167,31 @@ def _mutation(action: str, args: argparse.Namespace, added: List[str],
     }[action]()
 
 
+def _remind(path: Path, args: argparse.Namespace) -> int:
+    """`plan remind`: add one, `--list` or `--drop`; the modes never mix."""
+    adding = [args.ref, args.when, args.note]
+    modes = [any(value is not None for value in adding), args.list, args.drop is not None]
+    if sum(modes) != 1 or (modes[0] and None in adding):
+        raise ValueError('plan remind needs <repo>#<N> --when ... --note "...", or --list, or --drop <id>')
+    if args.list:
+        print(reminders.render(load(path)))
+        return 0
+    changed: List[str] = []
+    if args.drop is not None:
+        doc = update(path, lambda d: changed.append(drop_reminder(d, args.drop)))
+    else:
+        doc = update(path, lambda d: changed.append(add_reminder(d, args.ref, args.when, args.note)))
+    print(_summary(doc) + f" id={changed[0]}")
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     path = Path(args.plan_file) if args.plan_file else plan_file()
     action = args.plan_action
+    if action == "remind":
+        return _remind(path, args)
+    if action == "fire-reminders":
+        return reminders.cmd_fire(path, args.now, args.runs)
     if action == "show":
         print(render(load(path)))
         return 0
@@ -268,6 +292,18 @@ def add_cli(parser: argparse.ArgumentParser) -> None:
 
     unwait = acts.add_parser("unwait", help="clear a waiting item (index, id, repo#N or text); no match prints UNWAIT=none, exit 0")
     unwait.add_argument("key")
+
+    rem = acts.add_parser("remind", help="store a follow-up reminder that fires as a mailbox event")
+    rem.add_argument("ref", nargs="?", default=None, help="<repo>#<N>")
+    rem.add_argument("--when", default=None, help="ISO time with Z or an offset, or after-job:<job id>")
+    rem.add_argument("--note", default=None, help="one line: what to do when it fires")
+    rem.add_argument("--list", action="store_true", help="print every reminder, fired ones included")
+    rem.add_argument("--drop", default=None, metavar="ID", help="drop one by id (a unique prefix is enough)")
+
+    fire = acts.add_parser("fire-reminders", help="publish one mailbox event per due reminder (the launcher's call)")
+    fire.add_argument("--now", default=None, help="ISO time with Z or an offset (default: the clock)")
+    fire.add_argument("--runs", default=None, metavar="PATH",
+                      help="JSON of finished Job runs ('-' reads stdin); without it every after-job reminder is unknown")
 
     acts.add_parser("clear", help="reset to an empty plan")
     parser.set_defaults(func=_run)

@@ -67,7 +67,7 @@ Two dot-prefixed marker files keep one session's end from waking the chief twice
 |---|---|
 | `v` | Schema version, `2`. Absent on v1 events. |
 | `id` | Equals the file name's id. The dedupe key: a re-offered event keeps its `id`. |
-| `kind` | `turn-end`, `session-end`, `needs-input`, `job-failed`, `ci-failed`, `machine-critical`, `cap-raised` or `proposals`. A `needs-input` is a worker blocked on a permission gate (Claude `permission_prompt`, Codex `PermissionRequest`), written only while a chief is live. A `job-failed` is an app-launcher Job run that failed, see [Job events](#job-events-kind-job-failed). A `ci-failed` is a red GitHub Actions run on a fleet repo's default branch, see [CI events](#ci-events-kind-ci-failed). A `machine-critical` is the local-llm-hub health watch reaching `act` on a critical machine metric, see [Machine events](#machine-events-kind-machine-critical). A `cap-raised` is the Settings worker cap saved higher, see [Cap events](#cap-events-kind-cap-raised). A `proposals` is the weekly learning-log run offering candidate issues, see [Proposal events](#proposal-events-kind-proposals). |
+| `kind` | `turn-end`, `session-end`, `needs-input`, `job-failed`, `ci-failed`, `machine-critical`, `cap-raised`, `proposals` or `reminder`. A `needs-input` is a worker blocked on a permission gate (Claude `permission_prompt`, Codex `PermissionRequest`), written only while a chief is live. A `job-failed` is an app-launcher Job run that failed, see [Job events](#job-events-kind-job-failed). A `ci-failed` is a red GitHub Actions run on a fleet repo's default branch, see [CI events](#ci-events-kind-ci-failed). A `machine-critical` is the local-llm-hub health watch reaching `act` on a critical machine metric, see [Machine events](#machine-events-kind-machine-critical). A `cap-raised` is the Settings worker cap saved higher, see [Cap events](#cap-events-kind-cap-raised). A `proposals` is the weekly learning-log run offering candidate issues, see [Proposal events](#proposal-events-kind-proposals). A `reminder` is a follow-up the chief set for itself falling due, see [Reminder events](#reminder-events-kind-reminder). |
 | `event` | v1 compatibility: `Stop` or `SessionEnd`. Kept so a v1 reader would still name the event. A `needs-input` event carries its harness's own event name (`Notification` or `PermissionRequest`); readers name it by `kind`. |
 | `launcher_sid`, `repo`, `number`, `agent`, `ts` | Unchanged from v1. `ts` is UTC, second precision, `Z` suffix. |
 | `dispatch_id` | The per-dispatch handle `chief_ops.py dispatch` prints as `DISPATCH_ID=` and stores in the `chief-managed.json` row. `null` for a worker dispatched without one (for example straight from the launcher). |
@@ -291,6 +291,40 @@ The weekly `/learning-log` run offers up to four candidate workflow issues as on
 
 The event `id` is the dedupe key, as for every event. Readers render the event as `weekly proposals n=<k> week=<w>`, then one `[<pid8>] <repo>: <title> (<type>) -- <reason>` line per candidate; `n=-` when `candidates` is not a list. The event is subject to the 24 h TTL like every kind, so a chief that never reads it within a day leaves its ledger rows `pending`, which read `unanswered` after 14 days, never `declined`.
 
+### Reminder events (`kind: "reminder"`)
+
+A reminder the chief stored with `chief_ops.py plan remind` ([chief-plan.md](chief-plan.md#reminders)) becomes one `reminder` event when it falls due. `chief_ops.py plan fire-reminders` writes it, called by the launcher. No worker is involved: `launcher_sid`, `repo`, `number`, `agent` and `dispatch_id` are always `null`, and `excerpt` is omitted.
+
+```json
+{
+  "v": 2,
+  "id": "7a8b9c0d1e2f30415263748596a7b8c9",
+  "kind": "reminder",
+  "event": "Reminder",
+  "reminder_id": "7a8b9c0d1e2f30415263748596a7b8c9",
+  "ref": "example-app#12",
+  "note": "check the smoke result, then close it",
+  "when": "after-job:example-nightly",
+  "job_id": "example-nightly",
+  "run_id": "<the run that made it due>",
+  "outcome": "failed",
+  "launcher_sid": null,
+  "repo": null,
+  "number": null,
+  "agent": null,
+  "dispatch_id": null,
+  "ts": "2026-12-03T03:00:05Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `reminder_id` | The reminder's id in the plan. The event `id` is the same value, so it is the dedupe key: one event per reminder, and a re-publish after a crash carries the same `id`. |
+| `ref`, `note`, `when` | As stored: the issue, what to do, and the original time or `after-job:<job id>`. |
+| `job_id`, `run_id`, `outcome` | Only for an `after-job` reminder: the run that made it due and its outcome, passed through as the launcher reports it. |
+
+Readers render the event as `reminder <ref> when=<when>` (`-` for any missing field), then a `note: …` line, then `job=… run=… outcome=…` when the event names a run. The 24 h TTL applies as to every kind; a reminder whose event was dropped unread still shows in `plan remind --list` as fired.
+
 ## Pending: the counting rule
 
 A reader that only needs to know *whether there is work* (the doorbell) counts by **file name alone**. It never opens, parses or locks a file.
@@ -366,4 +400,5 @@ Everything the chief acts on comes from `inbox`, never from the ring.
 - `tests/chief_ops/test_chief_ci_failed.py`: a synthetic `ci-failed` event through the real `inbox` (the head line with the 7-character sha, the detail line, the excerpt, missing fields reading `-`), the event counted as pending by file name, claimed and acked like any kind, and v1, v2, `job-failed` and `needs-input` events rendering unchanged beside it.
 - `tests/chief_ops/test_chief_machine_critical.py`: a synthetic `machine-critical` event through the real `inbox` (head line, detail line, offender rows, missing fields reading `-`, the offender cap), the event counted as pending by file name, claimed and acked like any kind, two events of one incident collapsing to one with a single `ACK=` line that retires both, events of different incidents or without a full key staying separate, and v2 worker lines rendering unchanged beside it.
 - `tests/chief_ops/test_chief_cap_raised.py`: a synthetic `cap-raised` event through the real `inbox` (the one-line render, a non-integer bound reading `-`), the event counted as pending by file name, claimed and acked like any kind, and worker lines rendering unchanged beside it.
+- `tests/chief_ops/test_chief_reminders.py`: `plan remind` and `plan fire-reminders` over a temp plan (malformed input writing nothing, one event per due reminder however often or concurrently it is evaluated, unreadable facts reported `unknown`), and the resulting `reminder` events through the real `inbox` (ref, note, `when`, the run line, missing fields reading `-`), counted as pending by file name, claimed and acked like any kind, with v1, v2 and `cap-raised` events rendering unchanged beside them.
 - `tests/chief_ops/test_proposals.py`: the `chief_weekly_proposals` switch (off, missing and unreadable write nothing), screening (at most four candidates, public repos only, open-issue and in-batch duplicates), one `proposals` event per week through the real `inbox` (head and candidate lines), claimed and acked like any kind, and the answers ledger: a declined idea is not published again without new evidence.

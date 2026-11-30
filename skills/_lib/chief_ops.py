@@ -265,13 +265,15 @@ Subcommands
       visible until it is live. Read-only; landing is
       `skills/_lib/vendored_wave/primaries.py land`.
 
-  plan <show|lane|drop-lane|add|set|move|remove|wait|ask|unwait|clear> ...
+  plan <show|lane|drop-lane|add|set|move|remove|wait|ask|unwait|remind|fire-reminders|clear> ...
       The only writer of `~/.claude/hooks/state/chief-plan.json`, the plan the
       Board's "Chief's plan" card renders. One line per update: `plan add app-launcher#N
       "title"`, `plan set app-launcher#N --status gate`, `plan lane
       app-launcher gate --item "#N"`, `plan wait "text" --ref repo#N`,
       `plan ask "question" --ref repo#N --detail ... --recommend ... --option
-      "Label::desc" --recommended Label`, `plan unwait <id>`.
+      "Label::desc" --recommended Label`, `plan unwait <id>`. `plan remind repo#N
+      --when <ISO time | after-job:ID> --note "..."` stores a follow-up and `plan
+      fire-reminders` (the launcher's call) turns a due one into one mailbox event.
       Validates the whole v1 document and replaces it atomically, or writes
       nothing and exits 2. The logic lives in `skills/_lib/chief_plan.py`, the
       contract in `docs/chief-plan.md`.
