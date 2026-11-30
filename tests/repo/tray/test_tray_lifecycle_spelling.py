@@ -36,11 +36,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_lib"))
 from check_harness import CheckHarness  # noqa: E402
 from tray_fixture import (  # noqa: E402
+    BLIND_LOOKUP,
     NW,
     POWERSHELL,
     SCRIPT,
     STUB,
-    BLIND_LOOKUP,
     blind_script,
     free_port,
     init_repo,
@@ -63,16 +63,19 @@ $VenvDir = $env:TL_VENV
 $ScriptDir = $env:TL_SCRIPTDIR
 $Ports = $env:TL_PORTS
 if ($env:TL_NO_STOP) { function Stop-Process { } }
-if ($env:TL_NO_TABLE) { function Get-NetstatLines { } }
-if ($env:TL_TABLE) {
-    function Get-NetstatLines { Get-Content $env:TL_TABLE }
-    Write-Output ((Get-PortListeners 8445 | ForEach-Object { '{0}|{1}' -f $_.Address, $_.ProcessId }) -join ',')
-} elseif ($env:TL_CASES) {
+if ($env:TL_CASES) {
     $out = @()
     foreach ($c in (Get-Content -Raw $env:TL_CASES | ConvertFrom-Json)) { $out += (Test-OwnsProcess $c) }
     Write-Output ($out -join ',')
 } else {
     Write-Output ('SURVIVORS=' + (Invoke-ReclaimPorts))
+}
+# The listener table, faked: first a table to parse, then one that cannot be read.
+if ($env:TL_TABLE) {
+    function Get-NetstatLines { Get-Content $env:TL_TABLE }
+    Write-Output ('LISTENERS=' + ((Get-PortListeners 8445 | ForEach-Object { '{0}|{1}' -f $_.Address, $_.ProcessId }) -join ','))
+    function Get-NetstatLines { }
+    try { Write-Output ('UNREADABLE-SURVIVORS=' + (Invoke-ReclaimPorts)) } catch { Write-Output ('THROWN=' + $_.Exception.Message) }
 }
 '''
 
@@ -251,37 +254,26 @@ try:
         proc.kill()
 
     # ---- a holder that survives its stop fails the reclaim ---------------------
+    # The same run then reads the faked listener tables, sparing a PowerShell start.
+    table = tmp / "netstat.txt"
+    table.write_text(TABLE, encoding="ascii")
     port = free_port()
     proc, pid = spawn(holder, str(port), str(venv / "Scripts" / "pythonw.exe"))
     spawned.append(proc)
     res = run_ps(["-File", str(harness)], env={
         "TL_SCRIPT": str(SCRIPT), "TL_VENV": str(venv), "TL_SCRIPTDIR": str(repo), "TL_PORTS": str(port),
-        "TL_NO_STOP": "1"})
+        "TL_NO_STOP": "1", "TL_TABLE": str(table)})
     check("SURVIVORS=1" in res.stdout and f"FAILED: old holder PID {pid} is still running on :{port}" in res.stdout
           and alive(pid),
           f"an owned holder that survives the stop is counted as a failed reclaim (out={res.stdout[-300:]!r} "
           f"err={res.stderr[-200:]!r})")
-    proc.kill()
-
-    # ---- the listener table ---------------------------------------------------
-    port = free_port()
-    proc, pid = spawn(holder, str(port), str(venv / "Scripts" / "pythonw.exe"))
-    spawned.append(proc)
-    res = run_ps(["-File", str(harness)], env={
-        "TL_SCRIPT": str(SCRIPT), "TL_VENV": str(venv), "TL_SCRIPTDIR": str(repo), "TL_PORTS": str(port),
-        "TL_NO_TABLE": "1"})
-    # PowerShell wraps a thrown message at the console width, so compare without whitespace.
-    check(res.returncode != 0 and "couldnotreadtheTCPlistenertable" in "".join(res.stderr.split())
-          and "SURVIVORS=" not in res.stdout and alive(pid),
-          f"an unreadable listener table fails the reclaim and never reads as a free port (rc={res.returncode} "
-          f"out={res.stdout[-200:]!r} err={res.stderr[-300:]!r})")
-    proc.kill()
-    table = tmp / "netstat.txt"
-    table.write_text(TABLE, encoding="ascii")
-    res = run_ps(["-File", str(harness)], env={"TL_SCRIPT": str(SCRIPT), "TL_VENV": str(venv), "TL_TABLE": str(table)})
-    check(res.stdout.strip() == "0.0.0.0|11,::|12,100.64.0.1|13",
+    check("LISTENERS=0.0.0.0|11,::|12,100.64.0.1|13" in res.stdout.splitlines(),
           f"listeners on a port are the rows with a wildcard foreign address, whatever the state word "
-          f"(out={res.stdout[-200:]!r} err={res.stderr[-300:]!r})")
+          f"(out={res.stdout[-300:]!r} err={res.stderr[-300:]!r})")
+    check("THROWN=could not read the TCP listener table" in res.stdout and "UNREADABLE-SURVIVORS" not in res.stdout,
+          f"an unreadable listener table fails the reclaim and never reads as a free port "
+          f"(out={res.stdout[-300:]!r} err={res.stderr[-300:]!r})")
+    proc.kill()
 
     # ---- session-host guard: the webapp restart never reaches it ---------------
     # A real repo + venv so `launch -Restart` can start a tray and verify HEAD.
