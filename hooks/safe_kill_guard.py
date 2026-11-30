@@ -1,4 +1,4 @@
-"""Block dangerous kill / push / commit-bypass patterns.
+"""Block dangerous kill / push / commit-bypass / restart patterns.
 
 Triggers on `PreToolUse` for `Bash` and `PowerShell`. Blocks:
 
@@ -26,6 +26,11 @@ Triggers on `PreToolUse` for `Bash` and `PowerShell`. Blocks:
     button or sleep actions — also launched through `Start-Process` or a nested
     shell. A target that is clearly another machine passes.
 
+  * Inside a scheduled run (`FLEET_SCHEDULED_RUN=1`), a bare restart listed in
+    `[global].scheduled_restart_commands` (default `tray.bat --restart`): the
+    app it starts dies with the run. The same recipe run through
+    `detached_restart.py` passes.
+
 Allow-listed (passes through):
   * Kills by explicit PID: `Stop-Process -Id <n>`, `taskkill /PID <n>`, `kill <n>`.
   * Port-scoped kills against ports NOT in `never_kill_ports` —
@@ -44,7 +49,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _lib  # noqa: E402
@@ -523,10 +528,15 @@ def _power_hit(words: list[str]) -> Optional[str]:
     return words[0] if hit else None
 
 
-def _launched_power_hit(words: list[str]) -> Optional[str]:
-    """The power command a `Start-Process`/`start` invocation launches, or None.
+def _launched_pieces(words: list[str]) -> list[str]:
+    """What a `Start-Process`/`start` invocation hands to its target, target first.
     `-ArgumentList '/s','/t','0'` arrives as one word, so it is split here."""
-    pieces = [p for w in words[1:] for p in re.split(r"[\s,]+", w) if p and p.lower() not in LAUNCHER_PARAMS]
+    return [p for w in words[1:] for p in re.split(r"[\s,]+", w) if p and p.lower() not in LAUNCHER_PARAMS]
+
+
+def _launched_power_hit(words: list[str]) -> Optional[str]:
+    """The power command a `Start-Process`/`start` invocation launches, or None."""
+    pieces = _launched_pieces(words)
     for i, piece in enumerate(pieces):
         if command_stem(piece) in POWER_PROGRAMS:
             return _power_hit(pieces[i:])
@@ -544,6 +554,48 @@ def host_power_command(cmd: str) -> Optional[str]:
         if hit:
             return hit
     return None
+
+
+# ----- bare restarts inside a scheduled run -----
+# The scheduled runner owns every descendant in a kill-on-close job, so an app
+# restarted plainly dies with the run. `detached_restart.py` starts the recipe
+# outside that job. Which commands count as a restart is `projects.toml`
+# `[global].scheduled_restart_commands`.
+DETACHED_RESTART_HELPER = "detached_restart.py"
+# Verbs that run the script named after them: `Start-Process`/`start`, cmd's
+# `call` and PowerShell's dot-source.
+SCRIPT_VERBS = LAUNCHERS | {"call", "."}
+
+
+def bare_restart(cmd: str, patterns: Sequence[str]) -> Optional[str]:
+    """The first of `patterns` (``"<script> <arg> …"``) that `cmd` runs directly,
+    or None. A recipe handed to the detached helper is only an argument of the
+    helper's interpreter, so it is not in command position and never matches."""
+    for words in command_invocations(cmd):
+        launched = command_stem(words[0]) in SCRIPT_VERBS
+        pieces = _launched_pieces(words) if launched else words
+        if launched and any(command_stem(p) == DETACHED_RESTART_HELPER for p in pieces):
+            continue
+        for start in range(len(pieces) if launched else 1):
+            program = command_stem(pieces[start])
+            args = {p.lower() for p in pieces[start + 1:]}
+            for pattern in patterns:
+                wanted = pattern.lower().split()
+                if wanted and program == command_stem(wanted[0]) and args.issuperset(wanted[1:]):
+                    return pattern
+    return None
+
+
+def _scheduled_restart_refusal(pattern: str) -> str:
+    """The refusal, with the detached form of the refused recipe spelled out."""
+    script, _, args = pattern.partition(" ")
+    helper = Path(__file__).resolve().parents[1] / "skills" / "_lib" / "scheduled" / DETACHED_RESTART_HELPER
+    recipe = f"""{_lib.WINDOWS_POWERSHELL} -NoProfile -Command "& './{script}' {args}\""""
+    return (
+        "Blocked: bare `" + pattern + "` inside a scheduled run (FLEET_SCHEDULED_RUN=1). The app it "
+        "starts belongs to the run's job and dies when the run ends. Use the detached restart path: "
+        f"{Path(sys.executable).as_posix()} {helper.as_posix()} --cwd <repo> -- {recipe}"
+    )
 
 
 def main() -> None:
@@ -619,6 +671,12 @@ def main() -> None:
             "ask the user to run it themselves. Naming the command in a search, "
             "message or `Get-Help` is fine; only running it is refused."
         )
+
+    # 6) A restart that would die with the scheduled run issuing it
+    if _lib.is_scheduled_run():
+        restart = bare_restart(cmd, _lib.load_registry().globals.scheduled_restart_commands)
+        if restart:
+            _lib.block(_scheduled_restart_refusal(restart))
 
     _lib.allow()
 

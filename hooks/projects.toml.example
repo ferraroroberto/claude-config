@@ -331,6 +331,10 @@ telegram_chat_log       = "-1004387099086"   # activity record and weekly digest
 # file (.env, *config*.json, ...). A false positive is fixed here, at once:
 #   secret_read_allow = ["*/some-repo/config/public_config.json"]   # path globs that may print
 #   secret_read_guard = false                                       # read sink off; commit/publish sinks stay on
+# safe_kill_guard refuses these inside a scheduled run, where the restarted app
+# would die with the run (detached_restart.py is the way through). Default shown;
+# [] turns the rule off.
+#   scheduled_restart_commands = ["tray.bat --restart"]
 
 # Fleet scope. A repo listed here is dormant: out of every fleet-wide run and
 # off the architecture and config maps. Hooks still know it, and a run that
