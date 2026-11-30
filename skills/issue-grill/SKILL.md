@@ -40,7 +40,21 @@ From the research, list every open decision the issue body needs, with its prere
 
 A section research already settles is not a decision; state it in the draft.
 
-**Terms.** Use the repo's own words for things, taken from its `README.md` and `docs/`. A term in the idea that clashes with the repo's word, or names two things the repo keeps apart, becomes a decision. No glossary file is written.
+**Terms.** Use the glossaries' terms (`/issue-add` step 1 reads both and flags avoided words), then the repo's own words from its `README.md` and `docs/`. A term in the idea that clashes with one of these, or names two things the repo keeps apart, becomes a decision.
+
+**Glossary entries.** When a round settles a name (one word chosen over another, or a new thing named), propose its entry under that decision in the draft's **Decision log**, in a fenced block so it copies exactly. The format is project-scaffolding's (`docs/glossary.md` there):
+
+```
+**Widget pane**: The panel that shows one widget.\
+_Avoid_: gizmo panel
+```
+
+The definition is one or two sentences; `_Avoid_:` lists the rejected words and is left out when there were none. Name the target and add its acceptance criterion, which is what carries the entry into the PR that applies the decision:
+
+- A word only this app uses → "`GLOSSARY.md` carries the proposed entry for **<term>**."
+- A word two or more repos use → "The entry for **<term>** is filed as a proposal against project-scaffolding's fleet glossary and linked from the PR." In project-scaffolding itself the PR adds it to the fleet glossary; an adopter's vendored copy is never edited.
+
+This skill edits no glossary: the owner sees the entry in the draft, and it reaches a glossary only in a PR.
 
 **Architecture decisions.** A decision that is hard to reverse, would surprise a reader without context, and came out of a real trade-off is a candidate for project-scaffolding's register (`docs/architecture-decisions.md` there). Mark it; step 4 offers it.
 
