@@ -309,8 +309,7 @@ just the launcher call):
   re-read before retrying), a dead one `UNREACHABLE=...` (exit 2), a write that hit the launcher mid-switch
   between HTTP and HTTPS `WRONG_SCHEME=...` (exit 2; not sent, just retry); `stop` after a timeout re-reads
   the board: `STOPPED` or `STILL_LIVE`. A confirmed stop and `plan set --status merged|parked`
-  drop the lane's plan row (`PLAN_LANE=…`); a `drain` `PLAN_LANE_STALE=` row: `plan drop-lane`.
-  `STOP_MARK=written`: that lane's end no longer wakes you, its unread events are removed (`swept=<n>`).
+  drop the lane's plan row (`PLAN_LANE=…`; `STOP_MARK=written`: its end will not wake you); a `drain` `PLAN_LANE_STALE=` row: `plan drop-lane`.
 - Free-text goal (no issue yet): the launcher no longer takes free text
   (app-launcher#1382 removed the Board's free-text dispatch). File the issue
   first — `gh issue create` with `--assignee @me`, a type label and a
