@@ -206,6 +206,78 @@ try:
     check(not taken and warnings == [] and lock_dir.exists(),
           "a live holder is never reclaimed, however old its lock")
 
+    # An OS error on the stale-lock path still backs off and times out. The
+    # clock is fake, and its time() calls are capped so a loop that never
+    # sleeps fails here instead of spinning.
+    class _Spinning(Exception):
+        pass
+
+    def _contend_erroring(name: str, broken: str, failures=None):
+        """Contend for a stale dead-holder lock while `broken` raises
+        PermissionError (`failures` times, else always); return
+        (outcome, sleeps, seconds waited, error text)."""
+        probe_target = tmp / f"{name}.json"
+        lock_dir = probe_target.with_name(probe_target.name + ".lock")
+        if broken != "mkdir":  # a refused mkdir leaves no directory to stat
+            lock_dir.mkdir()
+            (lock_dir / "owner.4242.abandoned").touch()
+            os.utime(lock_dir, (1_000_000, 1_000_000))
+        ticks, sleeps, passes, raised = [0.0], [], [], []
+
+        def _time() -> float:
+            passes.append(1)
+            if len(passes) > 500:
+                raise _Spinning()
+            return 1_000_120.0
+
+        def _sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            ticks[0] += seconds
+
+        def _failing(operation: str, real):
+            def _call(target, *args, **kwargs):
+                if (operation == broken and str(target).endswith(".lock")
+                        and (failures is None or len(raised) < failures)):
+                    raised.append(1)
+                    raise PermissionError(f"{operation} denied")
+                return real(target, *args, **kwargs)
+            return _call
+
+        files = SimpleNamespace(
+            make_dirs=_failing("mkdir", state_rows.runtime_files.make_dirs),
+            touch_file=state_rows.runtime_files.touch_file,
+        )
+        outcome, message = "acquired", ""
+        with mock.patch.object(state_rows, "time", SimpleNamespace(
+                    time=_time, monotonic=lambda: ticks[0], sleep=_sleep)), \
+                mock.patch.object(state_rows, "pid_state", lambda _pid: False), \
+                mock.patch.object(state_rows, "runtime_files", files), \
+                mock.patch.object(state_rows, "shutil", SimpleNamespace(
+                    rmtree=_failing("rmtree", shutil.rmtree))), \
+                mock.patch.object(Path, "stat", _failing("stat", Path.stat)):
+            try:
+                with state_rows.state_lock(probe_target, timeout_seconds=1.0):
+                    pass
+            except TimeoutError as exc:
+                outcome, message = "timeout", str(exc)
+            except _Spinning:
+                outcome = "spinning"
+        shutil.rmtree(lock_dir, ignore_errors=True)
+        return outcome, sleeps, ticks[0], message
+
+    for broken in ("stat", "rmtree", "mkdir"):
+        outcome, sleeps, waited, message = _contend_erroring(f"always-{broken}", broken)
+        check(outcome == "timeout" and 1.0 <= waited < 1.05,
+              f"a {broken} that always fails ends in TimeoutError ({outcome}, {waited:.3f}s)")
+        check(len(sleeps) >= 39 and set(sleeps) == {0.025},
+              f"a {broken} that always fails sleeps between tries ({len(sleeps)} sleeps)")
+        check("PermissionError" in message,
+              f"the timeout names the repeating {broken} error ({message})")
+
+    outcome, sleeps, _, _ = _contend_erroring("once-rmtree", "rmtree", failures=1)
+    check(outcome == "acquired" and sleeps == [0.025],
+          f"one transient PermissionError retries after a sleep and acquires ({outcome}, {sleeps})")
+
     # Claim owner fields + live/dead/unknown classifier (fleet-config#852).
     host = ai.current_host()
     check(isinstance(host, str) and bool(host), "current_host resolves on this machine")

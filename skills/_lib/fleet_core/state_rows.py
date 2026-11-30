@@ -231,6 +231,10 @@ def state_lock(
     carries this call's own token before removing it, so a holder that was
     reclaimed while it slept past the stale horizon can't turn around and
     delete the reclaimer's lock out from under it.
+
+    Every try that does not reclaim the lock, including one that ends in an
+    OS error, sleeps and counts against ``timeout_seconds``; the
+    ``TimeoutError`` names what the last try raised.
     """
     runtime_files.make_dirs(path.parent, parents=True, exist_ok=True)
     lock_dir = path.with_name(path.name + ".lock")
@@ -240,11 +244,12 @@ def state_lock(
         try:
             runtime_files.make_dirs(lock_dir)
             break
-        except (FileExistsError, PermissionError):
+        except (FileExistsError, PermissionError) as exc:
             # Windows can surface PermissionError instead of FileExistsError
             # when this mkdir() races another thread's rmdir() on the same
             # path (NTFS reports "access denied" for a directory mid-deletion
             # rather than "already exists") — treat it identically: retry.
+            last_try = f"mkdir {type(exc).__name__}"
             try:
                 age = time.time() - lock_dir.stat().st_mtime
                 owner = read_lock_owner(lock_dir)
@@ -257,10 +262,11 @@ def state_lock(
                             lock_dir, age, "none" if owner is None else owner["pid"],
                         )
                     continue
-            except (FileNotFoundError, PermissionError):
-                continue
+            except (FileNotFoundError, PermissionError) as exc:
+                # Falls through: an error that repeats must reach the deadline.
+                last_try = f"{last_try}, then {type(exc).__name__}"
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for state lock: {lock_dir}")
+                raise TimeoutError(f"timed out waiting for state lock: {lock_dir} (last try: {last_try})")
             time.sleep(0.025)
     try:
         _write_lock_owner(lock_dir, token)
