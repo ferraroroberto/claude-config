@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -111,6 +112,15 @@ def pr_body(repo: str, pr: int) -> str:
 
 def pr_url(repo: str, pr: int) -> str:
     return f"https://github.com/{_slug(repo)}/pull/{pr}"
+
+
+def pr_of_url(url: str) -> Optional[Tuple[str, int]]:
+    """`(repo, number)` of a PR link, the inverse of `pr_url`; None for any other text.
+
+    The repo comes from the link: a PR can ship an issue that lives in another repo.
+    """
+    match = re.search(r"/([^/\s]+)/pull/(\d+)", url)
+    return (match.group(1), int(match.group(2))) if match else None
 
 
 def ensure_label(repo: str, label: str) -> None:

@@ -21,6 +21,7 @@ from owner_check import backfill, block, cli, github, reclassify, repair, rule, 
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
+from cross_repo_checks import check_cross_repo  # noqa: E402
 
 _h = CheckHarness()
 check = _h.check
@@ -279,7 +280,7 @@ def _iss(title="Lock out after six wrong passwords", labels=("enhancement",), bo
 
 
 def _re(item, issue, files=()):
-    return reclassify.reclassify(item, issue, lambda pr: list(files))
+    return reclassify.reclassify(item, issue, lambda repo, pr: list(files))
 
 
 v = _re(_item(backfill.BACKFILL_REASON), _iss())
@@ -847,6 +848,7 @@ check(code == 3 and {it["note"] for it in json.loads(out)["items"] if not it["bl
       f"a repair GitHub did not answer is unknown, never unrepairable ({out})")
 
 check_both_labels(check, run, FakeGh, issue)
+check_cross_repo(check, run, FakeGh, issue, STEP)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]

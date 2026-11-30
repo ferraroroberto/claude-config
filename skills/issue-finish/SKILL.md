@@ -28,6 +28,12 @@ Run in parallel; stop on any failure:
   about the cwd, and `<repo>` only says which repo that cwd must belong to
   (fleet-config#652). `UNKNOWN reason=<why>` (exit 2) → stop and fix the
   cwd/argument, never guess a mode.
+- **Issue in another repo** than this PR (a scaffold port or re-vendor): name it in
+  full wherever this run reads it. `acceptance_audit.py extract|tally` and
+  `gh issue view` take `--repo <owner/name>`; the PR body says
+  `Closes <owner/name>#<N>` or `Part of <owner/name>#<N>`, never a bare `#<N>`;
+  `pr_body/check.py --issue <owner/name>#<N>`; `owner_check/cli.py finish
+  <issue-repo>#<N> --pr <pr-repo>#<PR>`. An issue this PR only advances stays open.
 
 ## Steps
 

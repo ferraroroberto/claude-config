@@ -48,6 +48,11 @@ def _ref(text: str) -> tuple:
     return parts[-1], int(num)
 
 
+def _pr_arg(text: str) -> tuple:
+    """Parse `<N>`, a PR in the issue's own repo, or `<repo>#<N>` for one in another, as `(repo or None, N)`."""
+    return (None, int(text)) if text.isdigit() else _ref(text)
+
+
 def _print_reasons(reasons: Sequence[str]) -> None:
     for reason in reasons:
         print(f"REASON={reason}")
@@ -112,10 +117,13 @@ def cmd_finish(args: argparse.Namespace) -> int:
     if refusal:
         print(f"OWNER_CHECK=refused APPLIED=no reason={refusal}")
         return EXIT_REFUSED
+    pr_repo, pr = args.pr
+    pr_repo = pr_repo or repo
+    pr_link = github.pr_url(pr_repo, pr)
     try:
         issue = github.fetch_issue(repo, number)
-        files = github.pr_files(repo, args.pr)
-        proven = rule.ux_proven(github.pr_body(repo, args.pr))
+        files = github.pr_files(pr_repo, pr)
+        proven = rule.ux_proven(github.pr_body(pr_repo, pr))
     except github.GhError as exc:
         print(f"OWNER_CHECK=unknown reason=could not read the issue or PR: {exc}")
         return EXIT_UNKNOWN
@@ -132,7 +140,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     label = block.LABELS[block.VALIDATE_AFTER]
     if decision.verdict == rule.NONE:
         print("OWNER_CHECK=none")
-        return _retract_own_mark(repo, number, issue, latest, args.pr)
+        return _retract_own_mark(repo, number, issue, latest, pr_link)
     _print_reasons(decision.reasons)
     if label in issue["labels"] and block.open_block(issue["comments"], block.VALIDATE_AFTER):
         print(f"OWNER_CHECK=required APPLIED=already label={label}")
@@ -145,7 +153,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"OWNER_CHECK=required APPLIED=no reason={exc}")
         return EXIT_REFUSED
-    proof = [github.pr_url(repo, args.pr), *args.proof]
+    proof = [pr_link, *args.proof]
     body = block.format_block(block.VALIDATE_AFTER, "; ".join(decision.reasons), args.try_text,
                               proof, _today(), run=run, expect=args.expect)
     try:
@@ -157,7 +165,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     return EXIT_REQUIRED
 
 
-def _retract_own_mark(repo: str, number: int, issue: dict, latest: dict, pr: int) -> int:
+def _retract_own_mark(repo: str, number: int, issue: dict, latest: dict, pr_link: str) -> int:
     """A `none` re-run drops the label an earlier `finish` for the same PR put on.
 
     Only a validate-after block whose proof leads with this PR's url is `finish`'s own;
@@ -166,10 +174,10 @@ def _retract_own_mark(repo: str, number: int, issue: dict, latest: dict, pr: int
     label = block.LABELS[block.VALIDATE_AFTER]
     proof = latest.get("proof") or []
     if (label not in issue["labels"] or latest.get("kind") != block.VALIDATE_AFTER
-            or not proof or proof[0] != github.pr_url(repo, pr)):
+            or not proof or proof[0] != pr_link):
         return EXIT_NONE
     body = block.format_block(block.CLEARED, "a later finish for the same PR found no owner-check reason", "",
-                              (github.pr_url(repo, pr),), _today(),
+                              (pr_link,), _today(),
                               answer="re-run of owner_check finish: none; the earlier mark is retracted")
     try:
         github.clear(repo, number, [label], body)
@@ -370,7 +378,7 @@ def _reclassify_one(item: dict, apply: bool) -> str:
     issue = github.fetch_issue(repo, number)
     if block.LABELS[block.BEFORE_START] in issue["labels"]:
         return f"RECLASS keep {item['ref']} reason=also needs-owner; left alone"
-    verdict = reclassify.reclassify(item, issue, lambda pr: github.pr_files(repo, pr))
+    verdict = reclassify.reclassify(item, issue, github.pr_files)
     if verdict.state == reclassify.UNKNOWN:
         return f"RECLASS unknown {item['ref']} reason={verdict.why}"
     if verdict.state == reclassify.KEEP:
@@ -463,7 +471,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = sub.add_parser("finish", help="after merge: decide, then label + block when required (/issue-finish)")
     f.add_argument("ref", type=_ref)
-    f.add_argument("--pr", type=int, required=True)
+    f.add_argument("--pr", type=_pr_arg, required=True,
+                   help="<N> in the issue's repo, or <repo>#<N> when the PR shipped in another one")
     f.add_argument("--verified", choices=(rule.VERIFIED_YES, rule.VERIFIED_SCHEDULED, rule.VERIFIED_NO),
                    default=None,
                    help="yes = the original repro / acceptance re-ran and passed in this session; "
