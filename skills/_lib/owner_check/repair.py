@@ -61,8 +61,7 @@ def repair_one(item: Dict[str, Any], apply: bool, today: str) -> str:
     """
     repo, number, kind = item["repo"], item["number"], item["kind"]
     issue = github.fetch_issue(repo, number)
-    latest = block.latest_block(issue["comments"]) or {}
-    if block.LABELS[kind] not in issue["labels"] or latest.get("kind") == kind:
+    if block.LABELS[kind] not in issue["labels"] or block.open_block(issue["comments"], kind):
         return f"REPAIR skipped {item['ref']} reason=already readable or no longer labelled"
     bodies = [("issue", issue["body"])]
     for url in issue["prs"]:
