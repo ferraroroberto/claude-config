@@ -20,8 +20,9 @@ Subcommands:
         CLASSIFIER=present|absent            scripts/classify_e2e.py
         CLASSIFIER_MATCHES_SCAFFOLD=yes|no|n/a
         E2E_TABLE=present|absent|invalid     [e2e] in .fleet.toml
-        SUITE=present|absent                 test files under tests/e2e/ plus a browser signal
-                                             (playwright/selenium import or dependency)
+        SUITE=present|absent                 test files under tests/e2e/ plus a browser signal:
+                                             a playwright/selenium import in a test_*.py or
+                                             conftest.py there, or such a dependency
         SUITE_DIR=tests/e2e
         WEB_SURFACE=yes|no                   is this a webapp/Streamlit repo?
         WEB_KIND=webapp|streamlit|none
@@ -119,15 +120,18 @@ def suite_state(repo: Path) -> str:
 
     The folder name alone proves nothing: a repo with no browser surface can
     keep unit tests *of* its e2e tooling there. The signal is a playwright or
-    selenium import in any module under the folder, or such a dependency
-    declared by the repo.
+    selenium import in a `test_*.py` or `conftest.py` under the folder, or such
+    a dependency declared by the repo. Other modules there are helpers that
+    code outside any suite may load (design-review captures load
+    `_paced_browser.py`), so their imports say nothing about the tests.
     """
     suite = repo / SUITE_REL
-    if not suite.is_dir() or not any(suite.rglob("test_*.py")):
+    tests = list(suite.rglob("test_*.py")) if suite.is_dir() else []
+    if not tests:
         return "absent"
     if _BROWSER_DEP.search(_dependency_text(repo)):
         return "present"
-    for module in suite.rglob("*.py"):
+    for module in [*tests, *suite.rglob("conftest.py")]:
         try:
             if _BROWSER_IMPORT.search(module.read_text(encoding="utf-8", errors="replace")):
                 return "present"
