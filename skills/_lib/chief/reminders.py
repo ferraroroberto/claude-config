@@ -165,18 +165,3 @@ def render(doc: Dict[str, Any]) -> str:
                      f"state={state} note={row['note']}")
     pending = sum("fired_at" not in row for row in rows)
     return "\n".join([*lines, f"REMINDERS={len(rows)} pending={pending}"])
-
-
-def cmd_fire(path: Path, now: Optional[str], runs: Optional[str]) -> int:
-    moment = utc_now() if now is None else chief_plan.parse_stamp(now)
-    try:
-        result = fire(path, moment, read_runs(runs))
-    except (ValueError, OSError) as exc:  # an unreadable plan, a busy lock or a failed write
-        print(f"REMINDERS=unknown reason={exc}")
-        return 1
-    for row in result.fired:
-        print(f"REMINDER_FIRED={row['id']} {row['ref']} when={row['when']}")
-    for row, reason in result.unknown:
-        print(f"REMINDER_UNKNOWN={row['id']} {row['ref']} when={row['when']} reason={reason}")
-    print(f"REMINDERS=evaluated fired={len(result.fired)} pending={result.pending} unknown={len(result.unknown)}")
-    return 1 if result.unknown else 0

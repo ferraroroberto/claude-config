@@ -45,17 +45,12 @@ could hit by hand.
   queued build item carries its model (fleet-config#1101): `--model
   opus|sonnet` on `plan lane` and `plan add`/`set`, picked per task by
   `docs/model-tiers.md`, matching what you dispatched it with.
-- **A follow-up goes in `plan remind`, not only in the handover log.** "After the
-  next nightly job, check X" is `chief_ops.py plan remind repo#N --when
-  <ISO time with Z | after-job:<job id>> --note "<what to do>"`. On a `kind=reminder`
-  event do what its note says from live state (an `outcome` it names is that run's),
-  then ack; not settled yet means a new `plan remind`. `--list` and `--drop <id>` complete it.
+- **A follow-up goes in `plan remind`, not only in the handover log**: `chief_ops.py plan remind repo#N --when <ISO time with Z | after-job:<job id>> --note "<what to do>"` (`--list`, `--drop <id>`). On a `kind=reminder` event do what its note says from live state (an `outcome` it names is that run's), then ack; not settled yet means a new `plan remind`.
 - **Journal what the plan does not.** Every plan transition (`add`, `lane`,
   `set --status merged|parked`, `ask`, `unwait`) writes its own line to the
   journal behind the Board's "since you last looked" card. At the end of a turn
   that changed something no plan command covers, run `chief_ops.py note
-  "<one short public-safe line>" [--kind K] [--ref repo#N]`; a repeat is
-  skipped. Format: `docs/chief-journal.md`.
+  "<one short public-safe line>" [--kind K] [--ref repo#N]`; a repeat is skipped. Format: `docs/chief-journal.md`.
 - **Every decision you need from Roberto goes in the plan as a question (fleet-config#1049):**
   `plan ask "<question>" --ref repo#N` (or `--repo`) with `--detail` (the context needed to decide
   cold), `--recommend` (your pick and why) and, when the choice is bounded, up to four `--option

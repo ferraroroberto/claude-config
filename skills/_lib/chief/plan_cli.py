@@ -28,6 +28,7 @@ from chief_plan import (
     drop_reminder,
     load,
     move_item,
+    parse_stamp,
     plan_file,
     prune_plan_file,
     remove_item,
@@ -36,6 +37,7 @@ from chief_plan import (
     split_ref,
     update,
 )
+from fleet_core.state_rows import utc_now
 
 from chief import journal, lane_rows, reminders
 
@@ -185,13 +187,29 @@ def _remind(path: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _fire(path: Path, args: argparse.Namespace) -> int:
+    """`plan fire-reminders`: exit 1 when any reminder, or the whole plan, could not be evaluated."""
+    moment = utc_now() if args.now is None else parse_stamp(args.now)
+    try:
+        result = reminders.fire(path, moment, reminders.read_runs(args.runs))
+    except (ValueError, OSError) as exc:  # an unreadable plan, a busy lock or a failed write
+        print(f"REMINDERS=unknown reason={exc}")
+        return 1
+    for row in result.fired:
+        print(f"REMINDER_FIRED={row['id']} {row['ref']} when={row['when']}")
+    for row, reason in result.unknown:
+        print(f"REMINDER_UNKNOWN={row['id']} {row['ref']} when={row['when']} reason={reason}")
+    print(f"REMINDERS=evaluated fired={len(result.fired)} pending={result.pending} unknown={len(result.unknown)}")
+    return 1 if result.unknown else 0
+
+
 def _run(args: argparse.Namespace) -> int:
     path = Path(args.plan_file) if args.plan_file else plan_file()
     action = args.plan_action
     if action == "remind":
         return _remind(path, args)
     if action == "fire-reminders":
-        return reminders.cmd_fire(path, args.now, args.runs)
+        return _fire(path, args)
     if action == "show":
         print(render(load(path)))
         return 0

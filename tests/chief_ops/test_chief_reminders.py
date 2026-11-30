@@ -23,9 +23,9 @@ from pathlib import Path
 
 from _mailbox_support import publish, run_cli, stamp  # noqa: E402
 from _suite import _h, check, co  # noqa: E402,F401
-import chief_plan as cp  # noqa: E402
 from chief import reminders  # noqa: E402
 
+cp = reminders.chief_plan  # `_suite` puts skills/_lib on sys.path, so it is not importable above it
 NOW = datetime(2026, 12, 3, 4, 0, 0, tzinfo=timezone.utc)
 SET_AT = NOW - timedelta(hours=6)
 AT_NOW = ["--now", "2026-12-03T04:00:00Z"]
