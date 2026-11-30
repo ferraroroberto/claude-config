@@ -13,6 +13,8 @@ listeners on free high ports (never a real fleet port):
   parent path, a ``.venv`` prefix, this repo without the session-host role);
 * ``detect`` and ``reclaim`` against real processes whose command lines carry the other
   spelling, and a holder that survives its stop failing the reclaim;
+* the listener table: netstat rows are read by their wildcard foreign address, and a table that
+  cannot be read fails the reclaim instead of counting the port free (fleet-config#2333);
 * the session-host guard: a ``launch -Restart`` whose ``-Ports`` leaves the session-host's
   port out (app-launcher's tray.bat names only its webapp port) restarts the webapp and
   leaves the session-host alive; only a caller naming that port reclaims it.
@@ -34,10 +36,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_lib"))
 from check_harness import CheckHarness  # noqa: E402
 from tray_fixture import (  # noqa: E402
+    BLIND_LOOKUP,
     NW,
     POWERSHELL,
     SCRIPT,
     STUB,
+    blind_script,
     free_port,
     init_repo,
     kill_under,
@@ -49,7 +53,7 @@ check = _h.check
 
 # Defines every function of the real script (not its param block or action switch),
 # then runs one scenario chosen by the environment. ASCII only: PowerShell 5.1 runs it.
-HARNESS = r'''
+HARNESS = BLIND_LOOKUP + r'''
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:TL_SCRIPT, [ref] $null, [ref] $null)
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
@@ -65,6 +69,13 @@ if ($env:TL_CASES) {
     Write-Output ($out -join ',')
 } else {
     Write-Output ('SURVIVORS=' + (Invoke-ReclaimPorts))
+}
+# The listener table, faked: first a table to parse, then one that cannot be read.
+if ($env:TL_TABLE) {
+    function Get-NetstatLines { Get-Content $env:TL_TABLE }
+    Write-Output ('LISTENERS=' + ((Get-PortListeners 8445 | ForEach-Object { '{0}|{1}' -f $_.Address, $_.ProcessId }) -join ','))
+    function Get-NetstatLines { }
+    try { Write-Output ('UNREADABLE-SURVIVORS=' + (Invoke-ReclaimPorts)) } catch { Write-Output ('THROWN=' + $_.Exception.Message) }
 }
 '''
 
@@ -118,6 +129,19 @@ HOLDER = textwrap.dedent('''
     time.sleep(180)
 ''')
 
+# A netstat table with a localised state word, both wildcard forms, another address, and rows
+# that are not listeners on 8445: an established connection, another port and a UDP socket.
+TABLE = textwrap.dedent('''
+    Active Connections
+      Proto  Local Address      Foreign Address    State        PID
+      TCP    0.0.0.0:8445       0.0.0.0:0          ABHOREN      11
+      TCP    [::]:8445          [::]:0             LISTENING    12
+      TCP    100.64.0.1:8445    0.0.0.0:0          LISTENING    13
+      TCP    127.0.0.1:8445     127.0.0.1:50000    ESTABLISHED  14
+      TCP    0.0.0.0:18445      0.0.0.0:0          LISTENING    15
+      UDP    0.0.0.0:8445       *:*                             16
+''')
+
 # The session-host stand-in: `<repo>/launcher.py session-host --port N`, no .venv.
 SESSION_HOST = textwrap.dedent('''
     import os, socket, sys, time
@@ -169,7 +193,7 @@ def wait_dead(pid: int, seconds: float = 10) -> bool:
 
 
 def script_action(action: str, venv: Path, *extra: str) -> subprocess.CompletedProcess:
-    return run_ps(["-File", str(SCRIPT), action, "-VenvDir", str(venv), *extra])
+    return run_ps(["-File", str(blind_script(venv.parent.parent)), action, "-VenvDir", str(venv), *extra])
 
 
 if sys.platform != "win32" or not Path(POWERSHELL).exists():
@@ -230,16 +254,25 @@ try:
         proc.kill()
 
     # ---- a holder that survives its stop fails the reclaim ---------------------
+    # The same run then reads the faked listener tables, sparing a PowerShell start.
+    table = tmp / "netstat.txt"
+    table.write_text(TABLE, encoding="ascii")
     port = free_port()
     proc, pid = spawn(holder, str(port), str(venv / "Scripts" / "pythonw.exe"))
     spawned.append(proc)
     res = run_ps(["-File", str(harness)], env={
         "TL_SCRIPT": str(SCRIPT), "TL_VENV": str(venv), "TL_SCRIPTDIR": str(repo), "TL_PORTS": str(port),
-        "TL_NO_STOP": "1"})
+        "TL_NO_STOP": "1", "TL_TABLE": str(table)})
     check("SURVIVORS=1" in res.stdout and f"FAILED: old holder PID {pid} is still running on :{port}" in res.stdout
           and alive(pid),
           f"an owned holder that survives the stop is counted as a failed reclaim (out={res.stdout[-300:]!r} "
           f"err={res.stderr[-200:]!r})")
+    check("LISTENERS=0.0.0.0|11,::|12,100.64.0.1|13" in res.stdout.splitlines(),
+          f"listeners on a port are the rows with a wildcard foreign address, whatever the state word "
+          f"(out={res.stdout[-300:]!r} err={res.stderr[-300:]!r})")
+    check("THROWN=could not read the TCP listener table" in res.stdout and "UNREADABLE-SURVIVORS" not in res.stdout,
+          f"an unreadable listener table fails the reclaim and never reads as a free port "
+          f"(out={res.stdout[-300:]!r} err={res.stderr[-300:]!r})")
     proc.kill()
 
     # ---- session-host guard: the webapp restart never reaches it ---------------
@@ -259,7 +292,7 @@ try:
     spawned.append(old_web)
     time.sleep(1.5)
     res = run_ps([
-        "-File", str(SCRIPT), "launch", "-AppName", "stub", "-ScriptDir", str(repo), "-VenvDir", str(venv),
+        "-File", str(blind_script(tmp)), "launch", "-AppName", "stub", "-ScriptDir", str(repo), "-VenvDir", str(venv),
         "-TrayMatch", r"launcher\.py\s+tray", "-Ports", str(web_port),
         "-TrayLaunch", f"{venv / 'stub_server.py'} {web_port} {head}",
         "-VersionUrl", f"http://127.0.0.1:{web_port}/api/version", "-VerifyTimeoutSeconds", "30", "-Restart",

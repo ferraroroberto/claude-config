@@ -16,6 +16,7 @@ Windows PowerShell 5.1 only; elsewhere the suite records a skip.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import socket
 import subprocess
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_lib"))
@@ -33,6 +35,7 @@ from tray_fixture import (  # noqa: E402
     SCRIPT,
     STUB,
     answers,
+    blind_script,
     free_port,
     init_repo,
     kill_under,
@@ -70,9 +73,10 @@ def flat(text: str) -> str:
 
 
 def listener_pid(port: int) -> str:
-    # The venv launcher re-execs the base interpreter, so the listener is not the Popen pid.
-    res = run_ps(["-Command", f"(Get-NetTCPConnection -LocalPort {port} -State Listen | Select-Object -First 1).OwningProcess"])
-    return res.stdout.strip()
+    # The venv launcher re-execs the base interpreter, so the listener is not the Popen pid;
+    # the stub reports its own.
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=5) as res:
+        return str(json.load(res)["pid"])
 
 
 def lan_ipv4() -> str | None:
@@ -99,7 +103,7 @@ def make_checkout(root: Path) -> tuple[Path, str]:
 
 def launch(root: Path, port: int, tray_launch: str, verify_seconds: int) -> subprocess.CompletedProcess:
     return run_ps([
-        "-File", str(SCRIPT), "launch", "-AppName", "stub", "-ScriptDir", str(root),
+        "-File", str(blind_script(root.parent)), "launch", "-AppName", "stub", "-ScriptDir", str(root),
         "-VenvDir", str(root / ".venv"), "-TrayMatch", r"stub_(tray|server)\.py", "-Ports", str(port),
         "-TrayLaunch", tray_launch, "-VersionUrl", f"http://127.0.0.1:{port}/api/version",
         "-VerifyTimeoutSeconds", str(verify_seconds), "-Restart",
