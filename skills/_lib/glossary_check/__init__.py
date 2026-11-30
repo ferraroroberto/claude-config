@@ -1,1 +1,1 @@
-"""Avoided glossary words in a text, with the term to use instead; see cli.py."""
+"""Reading text against the glossaries: avoided words (cli.py) and the audit's pass (audit_pass.py)."""

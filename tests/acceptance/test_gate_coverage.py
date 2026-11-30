@@ -220,7 +220,8 @@ try:
         with mock.patch.object(fas, "_scan_gates", return_value={"enumerated": 0}), \
                 mock.patch.object(fas, "_load_digest_state", return_value="") as _st, \
                 mock.patch.object(fas, "structure_report", return_value={"lines": ["s"]}), \
-                mock.patch.object(fas, "gate_report", return_value={"lines": ["g"]}) as _gr:
+                mock.patch.object(fas, "gate_report", return_value={"lines": ["g"]}) as _gr, \
+                mock.patch.object(fas, "glossary_report", return_value={"due": []}):
             _scanned = fas.scan(str(_tmp), None, True)
         check(_scanned.get("gate_coverage") == {"lines": ["g"]} and _gr.called and _st.call_count == 1,
               f"scan: the gate-coverage section is a key of the single sweep result, got {_scanned!r}")

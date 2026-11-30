@@ -217,6 +217,7 @@
     "gate_routing": 4,
     "gh_issue_fetch": 1,
     "git_run": 84,
+    "glossary_audit_pass": 113,
     "glossary_check": 1,
     "glossary_ratchet_gate": 10,
     "grok_assistant": 1,
