@@ -20,8 +20,8 @@ from owner_check import backfill, block, cli, github, reclassify, repair, rule, 
 
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
-from cross_repo_checks import check_cross_repo  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
+from cross_repo_checks import check_cross_repo  # noqa: E402
 
 _h = CheckHarness()
 check = _h.check
