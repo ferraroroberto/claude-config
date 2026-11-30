@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import shutil
 import sys
@@ -32,6 +33,8 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 
 from fleet_core import runtime_files
 from fleet_core.hooks_state import atomic_write_text, state_dir
+
+LOGGER = logging.getLogger(__name__)
 
 PRUNE_AFTER = timedelta(hours=24)
 LOCK_TIMEOUT_SECONDS = 5.0
@@ -60,10 +63,10 @@ def pid_state(pid: int) -> Optional[bool]:
 
     A claim's ``dead`` needs positive evidence, so "could
     not open the process" stays ``None`` rather than folding into dead; the
-    state lock reads ``pid_state(pid) is True``, where unknown counts as not
-    alive because the lock's age must also exceed the stale horizon. Access
-    denied means the process exists. A pid reused by an unrelated process
-    reads as alive: the failure to avoid is displacing a live holder.
+    state lock reclaims an unknown holder only once the lock is also past its
+    stale horizon, and logs it (see ``state_lock``). Access denied means the
+    process exists. A pid reused by an unrelated process reads as alive: the
+    failure to avoid is displacing a live holder.
     """
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
@@ -218,12 +221,16 @@ def state_lock(
     ``mkdir`` is atomic on Windows and POSIX.  The holder's pid and a random
     token are recorded inside the lock directory on acquire.  A contender
     only reclaims the directory once it is *both* older than
-    ``stale_after_seconds`` *and* its recorded pid is confirmed dead --  age
+    ``stale_after_seconds`` *and* its holder is not confirmed alive --  age
     alone can't tell a crashed holder from one that is merely slow, and a
-    slow-but-alive holder must never be displaced.  Release verifies the
-    lock directory still carries this call's own token before removing it,
-    so a holder that was reclaimed while it slept past the stale horizon
-    can't turn around and delete the reclaimer's lock out from under it.
+    slow-but-alive holder must never be displaced.  A holder of unknown
+    liveness (the probe cannot tell, or no owner marker is readable) is
+    reclaimed past that horizon too: otherwise a lock wedges for good
+    wherever liveness cannot be read.  That reclaim logs a warning, since it
+    may displace a live holder.  Release verifies the lock directory still
+    carries this call's own token before removing it, so a holder that was
+    reclaimed while it slept past the stale horizon can't turn around and
+    delete the reclaimer's lock out from under it.
     """
     runtime_files.make_dirs(path.parent, parents=True, exist_ok=True)
     lock_dir = path.with_name(path.name + ".lock")
@@ -241,9 +248,14 @@ def state_lock(
             try:
                 age = time.time() - lock_dir.stat().st_mtime
                 owner = read_lock_owner(lock_dir)
-                holder_alive = owner is not None and pid_state(owner.get("pid", -1)) is True
-                if age > stale_after_seconds and not holder_alive:
+                alive = None if owner is None else pid_state(owner.get("pid", -1))
+                if age > stale_after_seconds and alive is not True:
                     shutil.rmtree(lock_dir)
+                    if alive is None:
+                        LOGGER.warning(
+                            "⚠️ state lock reclaimed with holder liveness unknown: path=%s age=%.0fs pid=%s",
+                            lock_dir, age, "none" if owner is None else owner["pid"],
+                        )
                     continue
             except (FileNotFoundError, PermissionError):
                 continue
@@ -261,6 +273,6 @@ def state_lock(
             except FileNotFoundError:
                 pass
         # else: someone else reclaimed this lock directory while we held it
-        # past the stale horizon (should not happen given the liveness check
-        # above, but this is the last line of defense) -- removing it here
-        # would delete the reclaimer's live lock, not ours.
+        # past the stale horizon (possible only if the contender could not
+        # confirm us alive) -- removing it here would delete the reclaimer's
+        # live lock, not ours.

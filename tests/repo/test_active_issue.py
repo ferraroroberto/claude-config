@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -12,6 +13,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "skills" / "_lib"))
@@ -152,6 +155,56 @@ try:
     check(state_rows.read_lock_owner(tamper_lock_dir) == reclaimer_owner,
           "the reclaimer's own owner record survives our release")
     shutil.rmtree(tamper_lock_dir, ignore_errors=True)
+
+    # A stale lock, by what the pid probe says of its holder: probe and clock
+    # are faked, so no real pid and no real wait.
+    def _contend(name: str, alive, pid=4242):
+        """Take a 120 s old lock; return (taken, warnings logged, lock dir)."""
+        probe_target = tmp / f"{name}.json"
+        lock_dir = probe_target.with_name(probe_target.name + ".lock")
+        lock_dir.mkdir()
+        if pid is not None:
+            (lock_dir / f"owner.{pid}.abandoned").touch()
+        os.utime(lock_dir, (1_000_000, 1_000_000))
+        ticks = [0.0]
+        clock = SimpleNamespace(
+            time=lambda: 1_000_120.0,
+            monotonic=lambda: ticks[0],
+            sleep=lambda seconds: ticks.__setitem__(0, ticks[0] + seconds),
+        )
+        records = []
+        handler = logging.Handler(level=logging.WARNING)
+        handler.emit = records.append
+        logger = logging.getLogger(state_rows.__name__)
+        logger.addHandler(handler)
+        taken = False
+        try:
+            with mock.patch.object(state_rows, "time", clock), \
+                    mock.patch.object(state_rows, "pid_state", lambda _pid: alive):
+                with state_rows.state_lock(probe_target):
+                    taken = True
+        except TimeoutError:
+            pass
+        finally:
+            logger.removeHandler(handler)
+        return taken, [record.getMessage() for record in records], lock_dir
+
+    taken, warnings, lock_dir = _contend("unknown-holder", None)
+    check(taken, "a stale lock with an unknown holder is reclaimed")
+    check(len(warnings) == 1 and str(lock_dir) in warnings[0]
+          and "age=120s" in warnings[0] and "pid=4242" in warnings[0],
+          "reclaiming an unknown holder logs one warning with path, age and pid")
+
+    taken, warnings, _ = _contend("ownerless", None, pid=None)
+    check(taken and len(warnings) == 1 and "pid=none" in warnings[0],
+          "reclaiming a lock with no recorded holder logs that its liveness is unknown")
+
+    taken, warnings, _ = _contend("dead-holder", False)
+    check(taken and warnings == [], "a confirmed-dead holder is reclaimed without a warning")
+
+    taken, warnings, lock_dir = _contend("live-holder", True)
+    check(not taken and warnings == [] and lock_dir.exists(),
+          "a live holder is never reclaimed, however old its lock")
 
     # Claim owner fields + live/dead/unknown classifier (fleet-config#852).
     host = ai.current_host()
