@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 from cross_repo_checks import check_cross_repo  # noqa: E402
+from note_kind_checks import check_note_kind  # noqa: E402
 
 _h = CheckHarness()
 check = _h.check
@@ -853,6 +854,7 @@ check(code == 3 and {it["note"] for it in json.loads(out)["items"] if not it["bl
 
 check_both_labels(check, run, FakeGh, issue)
 check_cross_repo(check, run, FakeGh, issue, STEP)
+check_note_kind(check, run, FakeGh, issue, STEP)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]
