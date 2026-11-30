@@ -39,7 +39,7 @@ check(dr.evaluate is ev and callable(ev.evaluate), "the package exports the eval
 
 # ---- rubric: the real file loads and names only metrics that exist ----------
 
-check(rubric.version == "1.43.0", "rubric meta.version stamped")
+check(rubric.version == "1.44.0", "rubric meta.version stamped")
 check(len(rubric.rules) == 51, f"51 seed rules loaded (got {len(rubric.rules)})")
 check(rubric.categories == ["typography", "color", "touch", "navigation", "layout", "components", "a11y"],
       "categories in rubric order")
@@ -631,6 +631,12 @@ _c09_two = _comp("COMP-09", [{"icon_only_unlabelled": [
     {"sel": "button.bad", "name": "Dictate (click to start)", "glyph": "i-search"}]}, {}, {}])
 check(_c09_two["status"] == "fail" and [i["sel"] for i in _c09_two["evidence"][0]["items"]] == ["button.bad"],
       f"COMP-09: a name carrying two mapped verbs passes with the glyph of either, and fails with neither -- {_c09_two['status']} {_c09_two['evidence']}")
+_keys09 = ("Keyboard keys", "Open the terminal for keys", "No terminal keys — this session has no PTY", "Keyboard")
+_c09_keys = _comp("COMP-09", [{"icon_only_unlabelled": [{"sel": f"button.k{i}", "name": n[:40], "glyph": "i-keyboard"} for i, n in enumerate(_keys09)]}, {}, {}])
+check(_c09_keys["status"] == "pass",
+      f"COMP-09: the keyboard glyph passes under each of its keys and keyboard names -- {_c09_keys['status']} {_c09_keys['evidence']}")
+_c09_keys_bad = _comp("COMP-09", [{"icon_only_unlabelled": [{"sel": "button.kbad", "name": "Keyboard keys", "glyph": "i-ghost"}]}, {}, {}])
+check(_c09_keys_bad["status"] == "fail", f"COMP-09: a keys control drawn with another glyph still fails -- {_c09_keys_bad['status']}")
 _dm = re.sub(r"\s+", " ", (REPO / "design.md").read_text(encoding="utf-8"))
 _dm_map = _dm[_dm.index("One glyph per verb"):_dm.index("Delete and Remove are never")]
 _vg09 = next(r for r in rubric.rules if r.id == "COMP-09").params["verb_glyphs"]

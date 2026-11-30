@@ -4,7 +4,9 @@
      next to a labelled pill, a glyph-only Gallery button and a glyph-only Reset button have unconventional names
      and no label beside them, so they fail; a glyph-only Incognito toggle with a text label next to it, one
      inside a <label> with text, and one named only by an aria-labelledby that points at a visible label pass;
-     a control with no name is A11Y-01's and is not counted. A Start drawn with the play glyph is a mapped row verb
+     a control with no name is A11Y-01's and is not counted.
+     A named segment of a view switch (a role=group of aria-pressed buttons with one pressed, or `.segmented`) is
+     not read; a lone pressed toggle, and a group of toggles with none pressed, still are. A Start drawn with the play glyph is a mapped row verb
      and passes; a Wake drawn with another glyph fails (#1428). Asserted by tests/design_review/. -->
 <html lang="en">
 <head>
@@ -53,6 +55,23 @@
     </div>
     <div class="row">
       <button type="button" class="ib" id="verb-wake-wrong" aria-label="Wake"><svg viewBox="0 0 24 24"><use href="#i-ghost"/></svg></button>
+    </div>
+    <h2>Segments of a view switch</h2>
+    <div class="row" role="group" aria-label="View mode">
+      <button type="button" class="ib" id="seg-terminal" aria-label="Terminal" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#i-terminal"></use></svg></button>
+      <button type="button" class="ib" id="seg-chat" aria-label="Chat — no transcript" aria-pressed="false" aria-disabled="true"><svg viewBox="0 0 24 24"><use href="#i-messages-square"></use></svg></button>
+    </div>
+    <div class="row segmented">
+      <button type="button" class="ib" id="seg-list" aria-label="List" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#i-list"></use></svg></button>
+      <button type="button" class="ib" id="seg-grid" aria-label="Grid" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#i-grid"></use></svg></button>
+    </div>
+    <h2>Pressed toggles that are no switch</h2>
+    <div class="row">
+      <button type="button" class="ib" id="lone-toggle" aria-label="Mute" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#i-volume-x"></use></svg></button>
+    </div>
+    <div class="row" role="group" aria-label="Independent toggles">
+      <button type="button" class="ib" id="free-pin" aria-label="Pin" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#i-pin"></use></svg></button>
+      <button type="button" class="ib" id="free-lock" aria-label="Lock" aria-pressed="false"><svg viewBox="0 0 24 24"><use href="#i-lock"></use></svg></button>
     </div>
     <h2>No name at all</h2>
     <div class="row">
