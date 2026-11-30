@@ -136,7 +136,7 @@ def _gate_busy(state: Path) -> Optional[str]:
 
 def build_prompt(previous: str, added: str) -> str:
     headings = "\n".join(SECTIONS)
-    return f"""You maintain the handover of the fleet chief: the notes a long-running orchestrator reads when it wakes up.
+    return f"""You maintain the handover of the Chief: the notes a long-running orchestrator reads when it wakes up.
 Rewrite the material below into its CURRENT state. Reply with markdown only: exactly these four level-2 sections, in
 this order, with nothing before or after them.
 
@@ -263,8 +263,8 @@ def publish(state: Path, body: str, data: bytes, archive: Path, before: Optional
         if _read_text(state / SIDECAR_FILENAME) != before:
             return False
         # The state first: a reader between the two pairs it with the older offset, a repeat and never a gap.
-        atomic_write_text(state / CURRENT_FILENAME, text, newline="\n", replace_retries=5)
-        atomic_write_text(state / SIDECAR_FILENAME, json.dumps(side) + "\n", newline="\n", replace_retries=5)
+        atomic_write_text(state / CURRENT_FILENAME, text, newline="\n", replace_retries=10)
+        atomic_write_text(state / SIDECAR_FILENAME, json.dumps(side) + "\n", newline="\n", replace_retries=10)
     return True
 
 

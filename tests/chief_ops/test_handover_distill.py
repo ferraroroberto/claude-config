@@ -204,10 +204,14 @@ def injection_cases(root: Path) -> None:
 
 
 def atomic_case(root: Path) -> None:
-    """A reader that polls through many publishes only ever sees a whole file."""
+    """A reader that polls through many publishes only ever sees a whole file.
+
+    On Windows a replace can lose to the reader's open handle past its retries; that publish then
+    raises and writes nothing, which is the outcome `distill` reports as failed.
+    """
     state = make_state(root, "atomic")
     archive = state / "a.md"
-    stop, started, torn = threading.Event(), threading.Event(), []
+    stop, started, torn, published = threading.Event(), threading.Event(), [], []
 
     def reader() -> None:
         while not stop.is_set():
@@ -227,10 +231,14 @@ def atomic_case(root: Path) -> None:
         body = reply("v" * 4000) + "\nEND"
         for number in range(40):
             before = d._read_text(state / d.SIDECAR_FILENAME)
-            d.publish(state, body, b"x" * number, archive, before, "2026-11-30T00:00:00Z")
+            try:
+                published.append(d.publish(state, body, b"x" * number, archive, before, "2026-11-30T00:00:00Z"))
+            except PermissionError:
+                continue
     finally:
         stop.set()
         thread.join(30)
+    check(published and all(published), "the publishes went through beside a polling reader")
     check(not torn and not thread.is_alive(), f"no reader saw a partial file ({torn[:3]})")
 
 
