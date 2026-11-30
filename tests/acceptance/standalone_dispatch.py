@@ -516,6 +516,10 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "a branch that adds a `[DEBUG-<id>]` tagged line is refused before the "
      "PR, committed, uncommitted or untracked, a clean branch passes, and an "
      "unresolvable base reports not confirmed rather than clean"),
+    ("glossary_check", "repo/test_glossary_check.py",
+     "an avoided glossary word in a text is flagged with its term in any "
+     "casing, from the repo or fleet glossary, and an unreadable text or "
+     "glossary is unknown, never clear -- against throwaway folders"),
     ("dirty_tree_check", "repo/test_dirty_tree_check.py",
      "the post-flight dirty-tree decision -- merged-mode expects a "
      "clean default branch, built-mode expects the reported feature "
