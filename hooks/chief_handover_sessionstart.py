@@ -23,6 +23,12 @@ compaction (`decision: "block"`) or allow it silently — it has no documented
 post-compaction context at that point (https://code.claude.com/docs/en/hooks.md).
 The write side is therefore chief's own discipline, not a hook.
 
+Two files: the log only grows, so `/handover-distill` folds it into
+``chief-handover-current.md`` and a sidecar recording how many bytes of the log
+that covers. This hook injects the current state plus what the log gained after
+that offset. With no usable pair it injects the log's tail, and the text always
+names the source it used.
+
 Fires for every session cwd'd in a project that sets ``chief_handover = true``
 in ``hooks/projects.toml`` (fleet-config today), not only chief's own —
 harmless for an ordinary dev session (one extra FYI paragraph it can
@@ -53,7 +59,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _lib  # noqa: E402
@@ -66,6 +72,13 @@ CHIEF_NAME = "chief"
 # under it and point at the full file instead of truncating silently mid-word.
 MAX_INLINE_CHARS = 8000
 
+# Written by `.claude/skills/handover-distill/distill.py`, which cannot be imported from here.
+CURRENT_FILENAME = "chief-handover-current.md"
+SIDECAR_FILENAME = "chief-handover-current.json"
+SIDECAR_VERSION = 1
+# The current state leaves room under MAX_INLINE_CHARS for what the log gained since.
+CURRENT_MAX_CHARS = 5500
+
 
 def handover_path() -> Path:
     """Resolve the handover-log path at call time so tests can override its
@@ -74,24 +87,87 @@ def handover_path() -> Path:
     return _lib.state_dir() / "chief-handover.md"
 
 
-def build_context(content: str, path: Path) -> str:
+PREAMBLE = (
+    "Prior fleet-chief run log (fleet-config#442) — if you are the "
+    "standing chief, read this before re-deriving anything from live "
+    "Board/GitHub state. Live state wins on facts; this log wins on "
+    "intent, reasoning, and what's deliberately parked."
+)
+
+
+def build_context(content: str, path: Path, why: str = "no distilled current state yet") -> str:
     """The ``additionalContext`` string for a non-empty handover log.
 
     Truncates to the tail (the most recent entries) when the log would
     exceed the inline ceiling, pointing at the full file instead of
-    silently dropping the older history.
+    silently dropping the older history. ``why`` says what stopped the
+    distilled current state from being used.
     """
     if len(content) > MAX_INLINE_CHARS:
         content = (
             f"(showing the last {MAX_INLINE_CHARS} chars of a longer log; "
             f"the full history is at {path})\n\n{content[-MAX_INLINE_CHARS:]}"
         )
-    return (
-        "Prior fleet-chief run log (fleet-config#442) — if you are the "
-        "standing chief, read this before re-deriving anything from live "
-        "Board/GitHub state. Live state wins on facts; this log wins on "
-        f"intent, reasoning, and what's deliberately parked.\n\n{content}"
-    )
+    return f"{PREAMBLE}\nSource: {path.name} alone ({why}).\n\n{content}"
+
+
+def read_current(state: Path, log: bytes) -> Tuple[str, int, Dict[str, Any], str]:
+    """``(text, offset, sidecar, problem)``; a non-empty ``problem`` means the pair must not be used.
+
+    The sidecar is read before the current state and published after it, so a reader that
+    straddles a publish gets an older offset with a newer state: a repeat, never a gap.
+    """
+    try:
+        side = json.loads((state / SIDECAR_FILENAME).read_text(encoding="utf-8"))
+        offset, sha = int(side["offset"]), str(side["sha256"])
+        str(side["archive"]), str(side["distilled_at"])
+        if side["version"] != SIDECAR_VERSION or offset < 0:
+            raise ValueError("unknown sidecar shape")
+    except FileNotFoundError:
+        return "", 0, {}, "no distilled current state yet"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return "", 0, {}, f"current state unknown: {SIDECAR_FILENAME} unreadable, {type(exc).__name__}"
+    try:
+        text = (state / CURRENT_FILENAME).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        return "", 0, {}, f"current state unknown: {CURRENT_FILENAME} unreadable, {type(exc).__name__}"
+    if not text or len(text) > CURRENT_MAX_CHARS:
+        return "", 0, {}, f"current state not used: {CURRENT_FILENAME} is {len(text)} characters"
+    if len(log) < offset or hashlib.sha256(log[:offset]).hexdigest() != sha:
+        return "", 0, {}, "current state not used: the log was rewritten since its snapshot"
+    return text, offset, side, ""
+
+
+def _decode(data: bytes) -> str:
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
+
+
+def handover_context(path: Path) -> Optional[str]:
+    """What a session start is handed: current state plus the log's newer text, else the log's tail."""
+    state = path.parent
+    try:
+        log = path.read_bytes()
+    except FileNotFoundError:
+        return None  # first-ever run, or nothing written
+    except OSError as exc:
+        return f"{PREAMBLE}\nSource: none; {path} could not be read ({type(exc).__name__}). Use live data."
+    if not log.strip():
+        return None
+    try:
+        text, offset, side, problem = read_current(state, log)
+    except Exception as exc:  # noqa: BLE001 -- fail open, never break a session start
+        text, offset, side, problem = "", 0, {}, f"current state unknown: {type(exc).__name__}"
+    if problem:
+        _lib.logger.info("chief_handover_sessionstart: log tail injected (%s)", problem)
+        return build_context(_decode(log), path, problem)
+    added = _decode(log[offset:])
+    room = MAX_INLINE_CHARS - len(text)
+    if len(added) > room:
+        added = (f"({len(added) - room} characters before these are not shown; read {path} from byte "
+                 f"{offset})\n{added[-room:]}")
+    return (f"{PREAMBLE}\nSource: {CURRENT_FILENAME} (distilled {side['distilled_at']}) plus what {path.name} "
+            f"gained since. Older history: {state / str(side['archive'])}.\n\n{text}\n\n"
+            f"## Appended to the log since the distill\n\n{added or '(nothing)'}")
 
 
 def skill_path() -> Path:
@@ -155,13 +231,9 @@ def main() -> int:
     parts = [handoff] if (handoff := lane_handoff(payload)) else []
     project = _lib.detect_project(_lib.cwd(payload))
     if project is not None and project.extra.get("chief_handover"):
-        path = handover_path()
-        try:
-            content = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            content = ""  # no log yet (first-ever run, or nothing written)
-        if content:
-            parts.append(build_context(content, path))
+        context = handover_context(handover_path())
+        if context:
+            parts.append(context)
         refresh = skill_refresh(payload)
         if refresh:
             parts.append(refresh)

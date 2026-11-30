@@ -52,6 +52,7 @@ The trio and `/handoff-commit` are specified by their own `SKILL.md`, whose alwa
 - [`/retro-fleet`](skills/retro-fleet.md) — every agent session log mined for repeat errors, one scored check proposal and Board ask each, nothing filed
 - [`/learning-log`](skills/learning-log.md) — weekly journey and productivity lens over the GitHub work stream
 - [`/fleet-health`](skills/fleet-health.md) — weekly hardware checkup of every fleet machine
+- [`/handover-distill`](skills/handover-distill.md) — weekly distill of the chief's handover log into a current-state file plus a dated archive
 - [`/weekly-burst`](skills/weekly-burst.md) — the burn, load and wall-clock acceptance units plus a fresh-clone hermetic re-run, once a week
 - [`/sota-watch`](skills/sota-watch.md) — recurring state-of-the-art watch over adopted choices
 - [`/inspiration-scan`](skills/inspiration-scan.md) — daily digest of ideas from the sources the owner follows
