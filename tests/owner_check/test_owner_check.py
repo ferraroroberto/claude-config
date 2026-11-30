@@ -20,6 +20,7 @@ from owner_check import backfill, block, cli, github, reclassify, repair, rule, 
 
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
+from cross_repo_checks import check_cross_repo  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 
 _h = CheckHarness()
@@ -699,39 +700,6 @@ check(code == 0 and "OWNER_CHECK=none" in out and all(
         c[c.index("--repo") + 1] == f"{github.OWNER}/demo" for c in fake.calls if "--repo" in c),
       f"finish takes the qualified ref too ({code}, {out}, {fake.calls})")
 
-# ---- the PR may be in another repo than its issue (fleet-config#2340)
-def pr_reads(fake):
-    return [a for c in fake.calls if c[0] == "api" for a in c if a.startswith("repos/")]
-
-
-for spelled in ("other#9", f"{github.OWNER}/other#9"):
-    fake = FakeGh(issue(), "modified\tsrc/app.py\n")
-    code, out = run(["finish", "demo#7", "--pr", spelled, "--verified", "no", "--gap", "device:the mic level moves",
-                     "--try", "open it", *STEP], fake)
-    check(code == 1 and pr_reads(fake) == [f"repos/{github.OWNER}/other/pulls/9/files", f"repos/{github.OWNER}/other/pulls/9"],
-          f"finish --pr {spelled} reads the PR from its own repo ({code}, {out}, {fake.calls})")
-    check({c[c.index("--repo") + 1] for c in fake.calls if "--repo" in c} == {f"{github.OWNER}/demo"},
-          f"the issue is still read and written in its own repo ({fake.calls})")
-    check(bool(fake.comments) and block.parse_block(fake.comments[0])["proof"] == [f"https://github.com/{github.OWNER}/other/pull/9"],
-          f"the proof link is the PR's repo ({fake.comments})")
-
-FAR_PROOF = "https://github.com/ferraroroberto/other/pull/9"
-seen: list = []
-reclassify.reclassify(_item("adds a new page or view (x.html)", proof=(FAR_PROOF,)), _iss(),
-                      lambda repo, pr: seen.append((repo, pr)) or [])
-check(seen == [("other", 9)], f"reclassify reads the diff from the proof link's repo, got {seen}")
-
-far_issue = issue(labels=("chore", "needs-validation"))
-far_issue["closedByPullRequestsReferences"] = [{"url": FAR_PROOF}]
-fake = FakeGh(far_issue)
-original = github._gh
-github._gh = fake
-try:
-    repair.repair_one({"repo": "demo", "number": 7, "kind": block.VALIDATE_AFTER, "ref": "demo#7"}, False, "2026-11-30")
-finally:
-    github._gh = original
-check(pr_reads(fake) == [], f"repair never quotes another repo's PR into the issue, got {fake.calls}")
-
 for bad in ("demo", "demo#", "#7", "demo#x", "a/b/demo#7", "/demo#7", f"{github.OWNER}/#7"):
     try:
         cli._ref(bad)
@@ -880,6 +848,7 @@ check(code == 3 and {it["note"] for it in json.loads(out)["items"] if not it["bl
       f"a repair GitHub did not answer is unknown, never unrepairable ({out})")
 
 check_both_labels(check, run, FakeGh, issue)
+check_cross_repo(check, run, FakeGh, issue, STEP)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]
