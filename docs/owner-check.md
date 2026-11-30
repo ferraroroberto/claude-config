@@ -60,7 +60,7 @@ An allowlisted device item is cut out before the list runs, so "on-screen keyboa
 
 ## The comment block
 
-Each state change posts one comment. The newest valid block on the issue wins.
+Each state change posts one comment. For each kind, the newest valid block of that kind is the issue's note, so an issue carrying both labels holds both notes. A `cleared` block ends every note before it.
 
 ```text
 <!-- owner-check v1 -->
@@ -188,7 +188,7 @@ A recorded block joins its reasons with `; `, and a gap's criterion may hold one
 
 A label with no block of its own kind shows on the Board as "Details unknown": the owner cannot tell what to try. It arrives by hand, from an older flow, or after a block that was cleared and the label re-added.
 
-`owner_check list` runs this repair itself, over the items it has just read. `owner_check repair [--repo R] [--apply]` lists every labelled issue whose latest block is missing or of another kind (open or closed, as `list` reads them) and, with `--apply`, posts the missing block. It never adds, removes or changes a label, never closes an issue and never writes a `run` or `expect`: a command nobody recorded is not invented, so a repaired item is `no-run` until `amend`. The note's `reason` is "Labelled for an owner check with no note on record"; its `try` is built from the first source that has unticked `- [ ]` items: the issue body, then each closing PR's body (up to three, one line each). With none, a validate-after note falls back to the generic "use what shipped once" line, and a before-start item gets no note, because an owner step must name a concrete action (`vague_action`). That item prints `REPAIR unbuildable <ref>`, the run exits 3, and the label stays until someone writes the step with `mark`. A dry run prints `REPAIR planned|unbuildable|unknown <ref>` per item and a `REPAIR=` count line, and writes nothing.
+`owner_check list` runs this repair itself, over the items it has just read. `owner_check repair [--repo R] [--apply]` lists every labelled issue with no standing block of that label's kind (open or closed, as `list` reads them) and, with `--apply`, posts the missing block. It never adds, removes or changes a label, never closes an issue and never writes a `run` or `expect`: a command nobody recorded is not invented, so a repaired item is `no-run` until `amend`. The note's `reason` is "Labelled for an owner check with no note on record"; its `try` is built from the first source that has unticked `- [ ]` items: the issue body, then each closing PR's body (up to three, one line each). With none, a validate-after note falls back to the generic "use what shipped once" line, and a before-start item gets no note, because an owner step must name a concrete action (`vague_action`). That item prints `REPAIR unbuildable <ref>`, the run exits 3, and the label stays until someone writes the step with `mark`. A dry run prints `REPAIR planned|unbuildable|unknown <ref>` per item and a `REPAIR=` count line, and writes nothing.
 
 ## Back-fill
 

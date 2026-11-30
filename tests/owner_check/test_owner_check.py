@@ -19,6 +19,7 @@ sys.path.insert(0, str(REPO / "skills" / "_lib"))
 from owner_check import backfill, block, cli, github, reclassify, repair, rule, step  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
+from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 
 _h = CheckHarness()
@@ -844,6 +845,8 @@ class HealDown(RepairFake):
 code, out = run(["list", "--repo", "demo", "--json"], HealDown())
 check(code == 3 and {it["note"] for it in json.loads(out)["items"] if not it["block"]} == {github.NOTE_UNKNOWN},
       f"a repair GitHub did not answer is unknown, never unrepairable ({out})")
+
+check_both_labels(check, run, FakeGh, issue)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]
