@@ -25,9 +25,7 @@ could hit by hand.
   natural checkpoints (finishing a batch, a significant decision, whenever you
   sense you're context-heavy). **Append only**: add each checkpoint at the end; never rewrite, reorder or delete earlier text.
 - **Two files.** The weekly `/handover-distill` Job folds the log into `chief-handover-current.md` (in-flight lanes, parked items, waiting on the owner, standing decisions) and archives its bytes under `chief-handover-archive/`; never write those or the sidecar by hand. For anything older than what you were handed, read the archive it names ([docs](E:/automation/fleet-config/docs/skills/handover-distill.md)).
-- A `SessionStart` hook (`hooks/chief_handover_sessionstart.py`) hands the current
-  state plus the log's newer text (its `Source:` line names the source) back on every session start — a fresh boot, a resume, or
-  continuing after a compaction — so you never have to go read it yourself.
+- A `SessionStart` hook (`hooks/chief_handover_sessionstart.py`) hands the current state plus the log's newer text (its `Source:` line names the source) back on every session start — a fresh boot, a resume, or a compaction — so you never have to go read it yourself.
   **Live Board/GitHub state always wins on facts**; the log is the only thing
   that carries intent and reasoning. A decision already recorded as settled
   (e.g. "these 8 issues were closed as not-planned, deliberately") is not
