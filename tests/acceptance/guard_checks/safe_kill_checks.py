@@ -35,6 +35,67 @@ def _safe_kill_template_port_checks() -> Tuple[int, int]:
     return check.failures, check.total
 
 
+def _safe_kill_scheduled_restart_checks() -> Tuple[int, int]:
+    """A bare tray restart dies with the scheduled run that issues it (fleet-config#2154).
+
+    Whole-hook payloads: refused with `FLEET_SCHEDULED_RUN=1`, allowed without
+    it, and the detached restart path allowed inside a scheduled run.
+    """
+    check = _Checker()
+    template = str(REPO / "hooks" / "projects.toml.example")
+
+    def verdict(tool: str, command: str, scheduled: bool, registry: str = template) -> Tuple[int, str]:
+        env = {"CLAUDE_HOOKS_PROJECTS_TOML": registry, "FLEET_SCHEDULED_RUN": "1" if scheduled else ""}
+        code, _out, err = run_in_process(
+            "safe_kill_guard", {"tool_name": tool, "tool_input": {"command": command}}, extra_env=env)
+        return code, err
+
+    ps = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    helper = ("E:/automation/fleet-config/.venv/Scripts/python.exe "
+              "E:/automation/fleet-config/skills/_lib/scheduled/detached_restart.py --cwd E:/automation/app -- ")
+    recipe = ps + """ -NoProfile -Command "& './tray.bat' --restart\""""
+    bare = [
+        ("Bash", "cd /e/automation/app && ./tray.bat --restart 2>&1 | tail -5"),
+        ("Bash", recipe),
+        ("Bash", "cmd //c tray.bat --restart"),
+        ("PowerShell", r"& 'E:\automation\app\tray.bat' --restart"),
+        ("PowerShell", r".\tray.bat --restart"),
+        ("PowerShell", r"Start-Process -FilePath .\tray.bat -ArgumentList '--restart'"),
+        ("PowerShell", r'cmd /c "cd /d E:\automation\app && call tray.bat --restart"'),
+    ]
+    for tool, command in bare:
+        code, err = verdict(tool, command, scheduled=True)
+        check(f"scheduled restart: {tool} {command!r} -> block, naming the detached path",
+              code == 2 and "detached_restart.py" in err, f"exit={code} stderr={err!r}")
+        code, err = verdict(tool, command, scheduled=False)
+        check(f"scheduled restart: {tool} {command!r} -> allow outside a scheduled run",
+              code == 0, f"exit={code} stderr={err!r}")
+
+    allowed = [
+        ("Bash", helper + recipe),
+        ("Bash", helper + "./tray.bat --restart"),
+        ("PowerShell", "& " + helper + recipe),
+        ("PowerShell", "Start-Process python -ArgumentList 'detached_restart.py -- tray.bat --restart'"),
+        ("Bash", 'grep -n "tray.bat --restart" CLAUDE.md'),
+        ("Bash", 'git commit -m "docs: run tray.bat --restart"'),
+        ("PowerShell", r".\tray.bat"),
+    ]
+    for tool, command in allowed:
+        code, err = verdict(tool, command, scheduled=True)
+        check(f"scheduled restart: {tool} {command!r} -> allow inside a scheduled run",
+              code == 0, f"exit={code} stderr={err!r}")
+
+    with tempfile.TemporaryDirectory(prefix="scheduled_restart_") as folder:
+        registry = Path(folder) / "projects.toml"
+        registry.write_text('[global]\nscheduled_restart_commands = ["serve.cmd --bounce"]\n', encoding="utf-8")
+        code, err = verdict("PowerShell", r".\serve.cmd --bounce", True, str(registry))
+        check("scheduled restart: a configured command -> block", code == 2, f"exit={code} stderr={err!r}")
+        code, err = verdict("PowerShell", r".\tray.bat --restart", True, str(registry))
+        check("scheduled restart: the config replaces the default list", code == 0, f"exit={code} stderr={err!r}")
+
+    return check.failures, check.total
+
+
 def _safe_kill_force_push_unit_checks() -> Tuple[int, int]:
     """The force-push guard decides on the *ref being pushed* (fleet-config#562).
 

@@ -66,6 +66,11 @@ class ProjectConfig:
     extra: Dict[str, Any]  # any other key from the [project] table
 
 
+# Every fleet tray restarts with this recipe, so a machine whose projects.toml
+# does not set the key is still guarded.
+DEFAULT_SCHEDULED_RESTART_COMMANDS = ("tray.bat --restart",)
+
+
 @dataclass(frozen=True)
 class GlobalConfig:
     never_kill_ports: Sequence[int]
@@ -86,6 +91,9 @@ class GlobalConfig:
     # Machine-local so a false positive is fixed without a merge.
     secret_read_guard: bool = True
     secret_read_allow: Sequence[str] = ()
+    # Restarts safe_kill_guard refuses inside a scheduled run, each
+    # "<script> <arg> …". An empty list turns the rule off.
+    scheduled_restart_commands: Sequence[str] = DEFAULT_SCHEDULED_RESTART_COMMANDS
 
 
 @dataclass(frozen=True)
@@ -124,6 +132,10 @@ def load_registry(path: Optional[Path] = None) -> Registry:
     raw_allow = globals_table.get("secret_read_allow", [])
     secret_read_allow = tuple(
         g for g in (raw_allow if isinstance(raw_allow, list) else []) if isinstance(g, str) and g)
+    raw_restarts = globals_table.get("scheduled_restart_commands")
+    # Anything but a list keeps the default: a typo must not turn the rule off.
+    restarts = (tuple(c for c in raw_restarts if isinstance(c, str) and c.strip())
+                if isinstance(raw_restarts, list) else DEFAULT_SCHEDULED_RESTART_COMMANDS)
 
     projects: List[ProjectConfig] = []
     for name, table in data.items():
@@ -158,6 +170,7 @@ def load_registry(path: Optional[Path] = None) -> Registry:
             board_url=board_url,
             secret_read_guard=secret_read_guard,
             secret_read_allow=secret_read_allow,
+            scheduled_restart_commands=restarts,
         ),
     )
 
