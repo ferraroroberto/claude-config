@@ -98,15 +98,20 @@ def count_hits(text: str, field: Optional[str]) -> int:
 
 
 def read_repo(repo_path: str) -> dict:
-    """`{"state": "adopted", "hits": {table: n}, "unknown": {table: reason}, "rules": [...], "ref": ...}`, `not_adopted` or `unknown` with a reason."""
+    """`{"state": "adopted", "hits": {table: n}, "unknown": {table: reason}, "rules": [...]}`, `not_adopted` or `unknown` with a reason.
+
+    A read that reached the default branch also carries its `ref` and the `.fleet.toml` text (`toml`),
+    so the sweep's glossary plan does not read them again.
+    """
     repo = Path(repo_path)
     ref = git_run.resolve_default_branch_ref(repo, candidates=("origin/main", "origin/master"), final_fallback="")
     if not ref:
         return {"state": "unknown", "reason": "no origin default branch ref"}
     try:
-        config = read_config(read_ref_file(repo, ref, fleet_toml.FILENAME))
+        toml = read_ref_file(repo, ref, fleet_toml.FILENAME)
+        config = read_config(toml)
         if not config["ratchets"]:
-            return {"state": "not_adopted"}
+            return {"state": "not_adopted", "ref": ref, "toml": toml}
         hits: dict[str, int] = {}
         unknown: dict[str, str] = {}
         for table, path in config["ratchets"].items():
@@ -115,6 +120,6 @@ def read_repo(repo_path: str) -> dict:
                 hits[table] = 0 if text is None else count_hits(text, RATCHETS[table])
             except Unknown as exc:
                 unknown[table] = f"{path}: {exc}"
-        return {"state": "adopted", "hits": hits, "unknown": unknown, "rules": config["rules"], "ref": ref}
+        return {"state": "adopted", "hits": hits, "unknown": unknown, "rules": config["rules"], "ref": ref, "toml": toml}
     except Unknown as exc:
         return {"state": "unknown", "reason": str(exc)}

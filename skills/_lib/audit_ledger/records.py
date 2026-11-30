@@ -40,6 +40,7 @@ KINDS = (
     "sota-watch",
     "prompt-audit",
     "prompt-drift",
+    "glossary-drift",
     "e2e-redundancy",
     "cleanup-deferred",
 )
