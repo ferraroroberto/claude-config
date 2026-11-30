@@ -354,7 +354,7 @@ try:
 finally:
     shutil.rmtree(state, ignore_errors=True)
 
-# session-end is never debounced or tagged.
+# session-end is published once per session and never tagged.
 state = fresh_state(MANAGED)
 try:
     os.environ.update({"CLAUDE_HOOKS_STATE_DIR": str(state), "CLAUDE_SESSIONS_DIR": str(state / "none"),
@@ -365,8 +365,8 @@ try:
     chief_inbox.record(claude("SessionEnd"), "SessionEnd")
     rows = events(state)
     ends = [r for r in rows if r["kind"] == "session-end"]
-    check(len(ends) == 2 and not any(r.get("busy") for r in ends),
-          f"session-end: never debounced, never tagged busy ({len(ends)} events)")
+    check(len(ends) == 1 and not any(r.get("busy") for r in ends),
+          f"session-end: published once, never tagged busy ({len(ends)} events)")
 finally:
     chief_inbox.worker_is_busy = _real_busy
     shutil.rmtree(state, ignore_errors=True)

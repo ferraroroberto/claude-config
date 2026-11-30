@@ -11,6 +11,9 @@ This document is the cross-repo contract. A second implementation (app-launcher 
     <published_ms>-<id>.json          published, unclaimed events   (pending)
     .claimed/<claimed_at_ms>-<id>.json  v2 claims awaiting ack        (pending once stale)
     .event.<random>.tmp               a writer's temp file            (ignore)
+    .session-end-<sid>.stamp          a session-end was published     (ignore when counting)
+    .stopped-<sid>.stamp              the chief stopped this session  (ignore when counting)
+    .turn-end-<sid>                   the hook's turn-end debounce    (ignore)
     .claim-<pid>-<ns>/                a retired v1 reader's claim folder (ignore)
 ```
 
@@ -24,6 +27,21 @@ This document is the cross-repo contract. A second implementation (app-launcher 
 - **Atomic publish.** Write the JSON to a temp file in the same directory whose name starts with `.` and ends with `.tmp`, then `os.replace` it to `<published_ms>-<id>.json`. A reader therefore never sees a partially written `.json`.
 - **A writer in another repo publishes into the directory. It never imports from `hooks/`.** The file format below is the whole interface.
 - Writers never touch `.claimed/`.
+
+## Session-end and stop marks
+
+Two dot-prefixed marker files keep one session's end from waking the chief twice, or at all once the chief stopped it. `<sid>` is the full launcher session id. **Presence as a regular file is the whole signal**: the content is empty and is never parsed. Both are cross-repo: a writer in another repo reads and writes them by name and imports nothing.
+
+| Mark | Meaning | Written by | Read by |
+|---|---|---|---|
+| `.session-end-<sid>.stamp` | A `session-end` for this sid was published. It outlives the event file, so an acked event still counts. | Whoever publishes the `session-end`, right after the publish succeeds: the hook (`hooks/chief_inbox.py`), or the launcher's reaper. | The same writers, before publishing a `session-end`: present means skip. |
+| `.stopped-<sid>.stamp` | The chief confirmed a stop of this sid. | `chief_ops.py stop` (`skills/_lib/chief/stop_mark.py`), only after `STOPPED`; `UNCONFIRMED` and `STILL_LIVE` write nothing. | The hook before a `turn-end` or `session-end`, and the launcher's reaper before a `session-end`: present means skip. |
+
+- **Stop order:** `stop` writes the mark, then removes that sid's unclaimed `turn-end` and `session-end` files from the root. A claimed file is left for `ack`; `needs-input` and every other kind stay. It prints `STOP_MARK=written swept=<n> unread=<n>`, or `STOP_MARK=unknown reason=...` when the mark could not be written (the stop itself stands, and its exit code does not change). The hook re-reads the mark after publishing and takes its own event back, so an event published during the stop is caught by one side or the other.
+- **Unreadable is not present.** A mark that cannot be checked, or is not a regular file, suppresses nothing: the writer publishes and logs that the dedupe was not established.
+- **A session that goes on is not stamped.** A `SessionEnd` with reason `clear` or `resume` publishes as usual and neither reads nor writes the session-end stamp, so the later real end still wakes the chief.
+- **Neither mark:** the first writer to see the end publishes exactly one `session-end`.
+- **Retirement:** `stop` deletes marks older than 7 days. Session ids are never reused.
 
 ## Event schema (v2)
 
@@ -55,7 +73,7 @@ This document is the cross-repo contract. A second implementation (app-launcher 
 | `dispatch_id` | The per-dispatch handle `chief_ops.py dispatch` prints as `DISPATCH_ID=` and stores in the `chief-managed.json` row. `null` for a worker dispatched without one (for example straight from the launcher). |
 | `excerpt` | The last 1,500 characters of the worker's final reply. For `needs-input`, the hook's one-line prompt instead (at most 300 characters). Claude names the pending tool call, found in the tail of the parent transcript and of recently active sub-agent transcripts: `permission: Bash <command head> (parent)` or `(sub-agent <id8>)`; no pending call found reads `pending call: unknown (payload message: ...)` or `(default text: ...)`, never a bare idle line. Codex: `Codex in fleet-config awaits approval to edit files`. It is never an empty string: no readable reply means `null`. |
 | `excerpt_source` | `payload` (the harness's own last-assistant field), `transcript` (the tail of `transcript_path`), `prompt` (a `needs-input` event's classified prompt), or `null`. |
-| `busy` | `true` only on a `turn-end` written while the agent process still had a shell, python, node, npm, pytest, git or curl child running; absent otherwise. `inbox` prints it as `(busy)`; the worker only paused. An unreadable process table leaves it absent. A second `turn-end` from one session within 45 s of the last is not written at all; `session-end` and `needs-input` are never filtered. |
+| `busy` | `true` only on a `turn-end` written while the agent process still had a shell, python, node, npm, pytest, git or curl child running; absent otherwise. `inbox` prints it as `(busy)`; the worker only paused. An unreadable process table leaves it absent. A second `turn-end` from one session within 45 s of the last is not written at all; `session-end` and `needs-input` are never debounced (a `session-end` follows [the marks](#session-end-and-stop-marks)). |
 | `excerpt_unavailable` | Why `excerpt` is `null`. Present only then. |
 
 Excerpt sources per harness, verified live:
@@ -339,6 +357,7 @@ Everything the chief acts on comes from `inbox`, never from the ring.
 
 ## Conformance
 
+- `tests/chief_ops/test_stop_mark.py`: the session-end stamp and the stop mark through the real hook and the real `stop`: one `session-end` across the hook and a contract-following reaper stand-in (also after an ack), silence after a confirmed stop, the sweep and the claimed event it leaves, an unexpected death, unreadable marks, and an event published while a stop lands.
 - `tests/chief_ops/test_chief_mailbox.py`: the counting rule case by case (temps, dot-files, non-`.json`, directories, a leftover claim folder, fresh vs stale vs unstamped claims, the exact stale boundary, an unlistable directory being unknown), claim, ack, re-offer with an injected clock, two `inbox` readers racing (an event may be read twice, never lost), and a claimed file that cannot be read yet (an injected read failure) never being dropped.
 - `tests/harness/probe_claim_race.py` (opt-in, not in the gate): the real two-reader race, 60 events × 400 iterations. It fails if any event is lost, which is what a reader deleting a file after a failed read would cause on Windows.
 - `tests/chief_ops/test_chief_inbox.py`: the v2 writer through the real Claude, Codex and Pi adapter hooks, including every excerpt source and the `null`-with-reason case.

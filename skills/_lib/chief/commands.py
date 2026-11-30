@@ -51,7 +51,16 @@ from chief.steer_delivery import (
     recent_output_window,
 )
 
-from . import compact, digest, lane_rows, launcher, mailbox, rails, say_recovery
+from . import (
+    compact,
+    digest,
+    lane_rows,
+    launcher,
+    mailbox,
+    rails,
+    say_recovery,
+    stop_mark,
+)
 from .models import CODEX_FAMILIES, DISPATCH_MODEL_ALIASES
 
 DEFAULT_TAIL = 2000
@@ -730,7 +739,8 @@ def cmd_stop(args: argparse.Namespace) -> int:
     else:
         print(f"STOPPED sid={resolved_sid} mode={mode}")
         rc = 0
-    if rc == 0:  # only a confirmed stop retires the lane; UNCONFIRMED / STILL_LIVE keep the row
+    if rc == 0:  # only a confirmed stop marks and retires; UNCONFIRMED / STILL_LIVE keep the events and the row
+        print(stop_mark.apply(mailbox.chief_inbox_dir(), resolved_sid))
         _retire_plan_lane(args, resolved_sid)
     return rc
 
