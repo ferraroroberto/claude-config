@@ -54,7 +54,9 @@
                  refuses when another checkout's process listens on an owned
                  port on a loopback or wildcard address; a listener bound only
                  to another specific address (Tailscale serving the tailnet) is
-                 ignored. It cannot see a restart that never entered this script:
+                 ignored. Port listeners are read from netstat, and a listener table
+                 that cannot be read fails the restart or reclaim, never reads as a
+                 free port. It cannot see a restart that never entered this script:
         powershell.exe -NoProfile -NonInteractive -File tray_lifecycle.ps1 `
           launch -AppName "my-app" -ScriptDir "<repo>" -VenvDir "<repo>\.venv" `
           -TrayMatch "launcher\.py\s+tray" -Ports "8445" `
@@ -194,11 +196,39 @@ function Test-ProbeAddress {
     return @('0.0.0.0', '::', '127.0.0.1', '::1') -contains $Address
 }
 
+# The listener table comes from netstat, not Get-NetTCPConnection: that lookup goes through WMI,
+# which can answer "no matching objects" for a live listener while other queries run, and that
+# reads as a free port.
+function Get-NetstatLines {
+    $lines = @(& (Join-Path $env:SystemRoot 'System32\netstat.exe') -ano)
+    if ($LASTEXITCODE -ne 0) { throw ("could not read the TCP listener table (netstat exited {0})" -f $LASTEXITCODE) }
+    return $lines
+}
+
+# The listeners on $Port as Address and ProcessId. A listener is a row whose foreign address is
+# the all-zero wildcard, because netstat localises the state word. Windows always has listeners,
+# so a table with none is a failed read, never a free port.
+function Get-PortListeners {
+    param([int] $Port)
+    $rows = 0
+    $found = @()
+    foreach ($line in (Get-NetstatLines)) {
+        $parts = @(-split $line)
+        if ($parts.Count -lt 4 -or $parts[0] -ne 'TCP' -or @('0.0.0.0:0', '[::]:0') -notcontains $parts[2]) { continue }
+        $rows++
+        $colon = $parts[1].LastIndexOf(':')
+        if ([int] $parts[1].Substring($colon + 1) -ne $Port) { continue }
+        $found += [pscustomobject]@{ Address = $parts[1].Substring(0, $colon).Trim('[', ']'); ProcessId = [int] $parts[-1] }
+    }
+    if ($rows -eq 0) { throw "could not read the TCP listener table (netstat listed no listener)" }
+    return $found
+}
+
 function Get-ProbeListenerPids {
     param([int] $Port)
-    return @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-        Where-Object { Test-ProbeAddress ([string] $_.LocalAddress) } |
-        Select-Object -ExpandProperty OwningProcess -Unique)
+    return @(Get-PortListeners $Port |
+        Where-Object { Test-ProbeAddress $_.Address } |
+        Select-Object -ExpandProperty ProcessId -Unique)
 }
 
 # The checkout root a command line was started from: the folder holding its (scripts\)launcher.py,
@@ -250,8 +280,7 @@ function Assert-NoOtherCheckout {
 function Invoke-ReclaimPorts {
     $survivors = 0
     foreach ($port in (Get-OwnedPorts)) {
-        $holders = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty OwningProcess -Unique)
+        $holders = @(Get-PortListeners $port | Select-Object -ExpandProperty ProcessId -Unique)
         foreach ($ownerProcessId in $holders) {
             $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $ownerProcessId) -ErrorAction SilentlyContinue
             if (-not $cim) { continue }

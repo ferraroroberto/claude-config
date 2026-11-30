@@ -15,6 +15,10 @@ SCRIPT = ROOT / "scripts" / "tray" / "tray_lifecycle.ps1"
 POWERSHELL = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 NW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+# Windows can answer this lookup with nothing for a live listener while other queries run, so every
+# listener scenario runs with it answering nothing: the helper must not depend on it.
+BLIND_LOOKUP = "function Get-NetTCPConnection { }"
+
 # argv: <port> <git_sha> [nopid] [--host <address>]. It reports its own pid unless told
 # `nopid`, and binds 127.0.0.1 unless given --host. Any other trailing argument is ignored,
 # so a caller can plant a path in the command line.
@@ -59,6 +63,13 @@ def run_ps(args: list[str], env: dict | None = None, timeout: int = 120) -> subp
         [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", *args],
         capture_output=True, text=True, timeout=timeout, env=full, creationflags=NW,
     )
+
+
+def blind_script(folder: Path) -> Path:
+    """A stand-in for ``SCRIPT`` under ``-File`` that runs it with ``BLIND_LOOKUP`` in force."""
+    shim = folder / "blind_tray.ps1"
+    shim.write_text(f"{BLIND_LOOKUP}\n& '{SCRIPT}' @args\nexit $LASTEXITCODE\n", encoding="utf-8")
+    return shim
 
 
 def init_repo(root: Path) -> str:

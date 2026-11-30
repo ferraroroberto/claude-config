@@ -29,6 +29,7 @@ from tray_fixture import (  # noqa: E402
     POWERSHELL,
     SCRIPT,
     STUB,
+    blind_script,
     free_port,
     init_repo,
     kill_under,
@@ -98,7 +99,7 @@ def launch(base: Path, port: int, with_pid: bool, verify_seconds: int) -> subpro
     # the whole window, so those cases pass a short one.
     kind = "pid" if with_pid else "nopid"
     return run_ps([
-        "-File", str(SCRIPT), "launch", "-AppName", "stub", "-ScriptDir", str(base / "repo"),
+        "-File", str(blind_script(base)), "launch", "-AppName", "stub", "-ScriptDir", str(base / "repo"),
         "-VenvDir", str(base / ".venv"), "-TrayMatch", r"stub_server\.py", "-Ports", str(port),
         "-TrayLaunch", f"{base / '.venv' / 'stub_server.py'} {port} {HEAD} {kind}",
         "-VersionUrl", f"http://127.0.0.1:{port}/api/version", "-VerifyTimeoutSeconds", str(verify_seconds), "-Restart",
