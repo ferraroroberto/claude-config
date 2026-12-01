@@ -15,7 +15,8 @@ and fake live reports:
   --update-baseline  shrinks entries, adds a unit only with --allow-additions.
 
 No live report or no ledger is exit 3, never a pass. The probe's coverage half and the dispatcher's
-unit selection are covered in tests/unit_history/test_unit_history.py.
+unit selection are covered in tests/unit_history/test_unit_history.py, and the sole-kill mutant step by the
+scaffold's tests of the vendored script.
 
 Run: `E:/automation/fleet-config/.venv/Scripts/python.exe tests/test_value/test_test_value_ratchet.py`  (also invoked by tests/run_acceptance.py)
 """
@@ -47,6 +48,8 @@ enabled = true
 base_ref = "main"
 unit_runner = ["fake_runner.py"]
 flake_clear_runs = 2
+# The sole-kill step is off: these checks are about the other evidence, and the step spawns git on its own.
+mutant_cap = 0
 """
 # Stands in for the acceptance dispatcher: reports covered lines for the units FLEET_GATE_ONLY names.
 FAKE_RUNNER = """import json, os
