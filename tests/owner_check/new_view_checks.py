@@ -29,7 +29,7 @@ def _checkout(claude_md: Optional[str]) -> Iterator[Path]:
         repo = Path(tmp)
         if claude_md is not None:
             (repo / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
-        found = (repo, "ferraroroberto/demo", "") if claude_md is not None else (None, None, "no local checkout")
+        found = (repo, "owner/demo", "") if claude_md is not None else (None, None, "no local checkout")
         merge_gate.resolve_checkout = lambda cwd, slug: found
         try:
             yield repo
