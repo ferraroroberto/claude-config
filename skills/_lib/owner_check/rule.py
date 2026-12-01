@@ -12,7 +12,7 @@ one owner-only class (`OWNER_CLASSES`); a generic "could not verify" is no reaso
 A live-only title word asks him only while no in-session proof exists, and a
 live-input path in the diff always does. A new page or view is browser-provable, so
 it is never his: `unproven_surface` names one no visual proof covered, for the
-lane to prove.
+lane to prove where `ui_proof` can give that proof (`cli._proof_exists_for`).
 An account clause fires only for a third party's account (sign-up, OAuth,
 subscription): the app's own password sign-in is drivable with test credentials. Words are matched in the title only: issue bodies quote viewports
 ("iPhone 390px"), network loopback and "report" so often that body matching

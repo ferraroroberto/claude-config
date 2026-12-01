@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 from cross_repo_checks import check_cross_repo  # noqa: E402
+from new_view_checks import check_new_view  # noqa: E402
 from note_kind_checks import check_note_kind  # noqa: E402
 
 _h = CheckHarness()
@@ -393,15 +394,6 @@ fake = FakeGh(issue(), "modified\tsrc/app.py\n")
 code, out = run(["finish", "demo#7", "--pr", "9", "--verified", "scheduled"], fake)
 check(code == 0 and "SCHEDULED_READ=chief" in out and "OWNER_CHECK=none" in out and not fake.writes(),
       f"a criterion only a scheduled run shows: none, the chief reads it ({code}, {out})")
-
-fake = FakeGh(issue(labels=("enhancement",)), "added\twebapp/static/views/new.html\n")
-code, out = run(["finish", "demo#7", "--pr", "9", "--verified", "yes", "--try", "open it"], fake)
-check(code == 2 and "OWNER_CHECK=refused" in out and "VISUAL_PROOF=fresh" in out and not fake.writes(),
-      f"a new view without a visual proof is refused for the lane to prove, never sent to the owner ({code}, {out})")
-fake = FakeGh(issue(labels=("enhancement",)), "added\twebapp/static/views/new.html\n")
-fake.pr_body = "Test plan\nVISUAL_PROOF=fresh"
-code, out = run(["finish", "demo#7", "--pr", "9", "--verified", "yes"], fake)
-check(code == 0 and "OWNER_CHECK=none" in out, f"the same view with VISUAL_PROOF=fresh in the PR is none ({code}, {out})")
 
 for argv, what in (([], "no --verified"), (["--verified", "no"], "no with no gap"),
                   (["--verified", "no", "--gap", "looks:fine"], "an unknown class"),
@@ -854,6 +846,7 @@ check(code == 3 and {it["note"] for it in json.loads(out)["items"] if not it["bl
 
 check_both_labels(check, run, FakeGh, issue)
 check_cross_repo(check, run, FakeGh, issue, STEP)
+check_new_view(check, run, FakeGh, issue)
 check_note_kind(check, run, FakeGh, issue, STEP)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
