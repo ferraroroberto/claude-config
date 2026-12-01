@@ -206,7 +206,9 @@ api_version_path = "/api/version"
 restart_cmd         = '& .\.venv\Scripts\python.exe -c "from app.tray.manager import WebappManager; WebappManager().start(wait=True)"'
 
 [illustration-color-edit]
-cwd_prefix = "E:/automation/illustration-color-edit"
+cwd_prefix     = "E:/automation/illustration-color-edit"
+webapp_port    = 8503
+browser_scheme = "http"
 
 [inspiration-system]
 cwd_prefix = "E:/automation/inspiration-system"
@@ -247,6 +249,10 @@ gate_cmd            = "npm run verify"
 
 [overmark]
 cwd_prefix          = "E:/automation/overmark"
+# The tray's loopback settings server: what the landing check probes.
+webapp_port         = 8467
+browser_scheme      = "http"
+api_version_path    = "/api/version"
 gate_cmd            = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -File scripts/verify-before-ship.ps1"
 
 [oracle-to-gcp]
