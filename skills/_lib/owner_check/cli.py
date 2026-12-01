@@ -20,11 +20,11 @@ from typing import Dict, List, Optional, Sequence
 _LIB = Path(__file__).resolve().parent.parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
-from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
-
 import ux_surface  # noqa: E402
-from owner_check import backfill, block, github, reclassify, repair, rule, step  # noqa: E402
+from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 from ui_proof import merge_gate  # noqa: E402
+
+from owner_check import backfill, block, github, reclassify, repair, rule, step  # noqa: E402
 
 EXIT_NONE, EXIT_REQUIRED, EXIT_REFUSED, EXIT_UNKNOWN = 0, 1, 2, 3
 
