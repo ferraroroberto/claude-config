@@ -21,6 +21,7 @@
 /scripts/structure_band.py
 /scripts/structure_layout.py
 /scripts/structure_ratchet.py
+/scripts/test_value/test_value_mutants.py
 /scripts/test_value_ratchet.py
 /skills/_lib/unit_history/spawn_probe
 /skills/_lib/unit_history/unit_ledger.py

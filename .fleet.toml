@@ -41,7 +41,8 @@ request_budget_ratchet = { src = "scripts/request_budget_ratchet.py", sha = "48d
 request_budget_scan = { src = "scripts/request_budget_scan.py", sha = "5ba99b0a04b1b5d7b3689f8f7a59bd3fe625a9bc", dest = "scripts/request_budget_scan.py" }
 instruction_frontmatter = { src = "scripts/instruction_frontmatter.py", sha = "e55de9619b9625c5499e1b9077350f9860e6037b", dest = "scripts/instruction_frontmatter.py" }
 instruction_repeats = { src = "scripts/instruction_repeats.py", sha = "e55de9619b9625c5499e1b9077350f9860e6037b", dest = "scripts/instruction_repeats.py" }
-test_value_ratchet = { src = "scripts/test_value_ratchet.py", sha = "48db2132dab2dfc38b6154948ca17fd1f4b9232f", dest = "scripts/test_value_ratchet.py" }
+test_value_ratchet = { src = "scripts/test_value_ratchet.py", sha = "c89a673b2ef53cb417f321239b2276457d7736ce", dest = "scripts/test_value_ratchet.py" }
+test_value_mutants = { src = "scripts/test_value/test_value_mutants.py", sha = "c89a673b2ef53cb417f321239b2276457d7736ce", dest = "scripts/test_value/test_value_mutants.py" }
 unit_ledger = { src = "scripts/unit_ledger.py", sha = "d775560589d869555cd021475145f7e175a274d5", dest = "skills/_lib/unit_history/unit_ledger.py" }
 spawn_probe = { src = "scripts/spawn_probe", sha = "d775560589d869555cd021475145f7e175a274d5", dest = "skills/_lib/unit_history/spawn_probe" }
 weekly_burst = { src = "scripts/weekly_burst.py", sha = "d775560589d869555cd021475145f7e175a274d5", dest = "skills/_lib/unit_history/weekly_burst.py" }
@@ -239,6 +240,10 @@ base_ref       = "origin/main"
 label          = "gate"
 hermetic_label = "weekly-hermetic-gate"
 host_unit      = "_test_value_ratchet_check"
+# new-test-value's last evidence, a sole kill: at most mutant_cap mutants, the whole step bounded by
+# mutant_timeout_s. With coverage_timeout_s it stays inside the gate stage's RUN_TIMEOUT_S.
+mutant_cap       = 10
+mutant_timeout_s = 150
 
 # Request budget ratchet: counts fixed-rate polls, short or unbounded server loops, shared default-pool
 # submits and a web app without the timing middleware, and fails when a file's count for a rule rises.
