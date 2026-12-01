@@ -12,8 +12,7 @@ from __future__ import annotations
 
 from typing import Tuple
 
-from acceptance.standalone_rows.chief import _CHIEF_UNIT_CHECKS
-from acceptance.standalone_rows.glossary import _GLOSSARY_UNIT_CHECKS
+from acceptance.standalone_rows import SPLIT_UNIT_CHECKS
 
 # label, test_file, why-standalone rationale (kept from the pre-#505 wrapper
 # docstrings, several of which cite the issue that motivated splitting the
@@ -896,4 +895,4 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the fenced-block half of the docs-history check the vendored scripts/docs_ratchet.py "
      "skips -- README.md's `## Layout` tree can gather an issue reference or provenance aside "
      "unnoticed -- tested on a synthetic fence and the live README (fleet-config#1697)"),
-) + _CHIEF_UNIT_CHECKS + _GLOSSARY_UNIT_CHECKS
+) + SPLIT_UNIT_CHECKS

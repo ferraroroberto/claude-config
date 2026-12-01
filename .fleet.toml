@@ -46,13 +46,14 @@ unit_ledger = { src = "scripts/unit_ledger.py", sha = "d775560589d869555cd021475
 spawn_probe = { src = "scripts/spawn_probe", sha = "d775560589d869555cd021475145f7e175a274d5", dest = "skills/_lib/unit_history/spawn_probe" }
 weekly_burst = { src = "scripts/weekly_burst.py", sha = "d775560589d869555cd021475145f7e175a274d5", dest = "skills/_lib/unit_history/weekly_burst.py" }
 
-# Ratchets -- the ten baseline-and-ratchet stages tests/run_acceptance.py gates on.
+# Ratchets -- the baseline-and-ratchet stages tests/run_acceptance.py gates on.
 # What each fails on, its gate, options, baseline size and scaffold doc, and the
 # conventions rules that stay off and why: docs/ratchets.md, which
 # tests/acceptance/docs_index/ holds to these tables.
 ratchet_baseline = { src = "scripts/ratchet_baseline.py", sha = "48db2132dab2dfc38b6154948ca17fd1f4b9232f", dest = "scripts/ratchet_baseline.py" }
 fleet_glossary = { src = "docs/fleet-glossary.md", sha = "a43dfb7c90ac6b2d30b70f925bc6d5545a364e34", dest = "docs/fleet-glossary.md" }
 glossary_ratchet = { src = "scripts/glossary_ratchet.py", sha = "12ab373dd7afaac620a6099152e20d7edcf7ed52", dest = "scripts/glossary_ratchet.py" }
+personal_data_ratchet = { src = "scripts/personal_data_ratchet.py", sha = "f911e1c5adc679fee1522e748d9f4fc4c140561d", dest = "scripts/personal_data_ratchet.py" }
 
 [static_ratchet]
 enabled  = true
@@ -118,6 +119,15 @@ allow_refs = [
 [glossary_ratchet]
 enabled  = true
 baseline = ".ratchets/glossary.json"
+
+# [personal_data_ratchet] -- scripts/personal_data_ratchet.py fails when a tracked file gains personal
+# data beyond .ratchets/personal-data.json, reporting file, line and rule only. It reads a machine-local
+# term list; with none, the term rules are unknown and the run exits 3 (not confirmed), failing the gate.
+# LICENSE is excluded: the MIT licence keeps its owner's name and never reaches a team repo.
+[personal_data_ratchet]
+enabled  = true
+baseline = ".ratchets/personal-data.json"
+exclude  = ["LICENSE"]
 
 [dead_code_ratchet]
 enabled  = true
