@@ -171,6 +171,9 @@ from acceptance.notify_checks.codex_attention_checks import (  # noqa: E402
 from acceptance.notify_checks.network_isolation_checks import (  # noqa: E402
     _notify_network_isolation_unit_checks,
 )
+from acceptance.personal_data.personal_data_ratchet_gate import (  # noqa: E402
+    _personal_data_ratchet_check,
+)
 from acceptance.prose_guards.skill_rule_checks import (  # noqa: E402
     _acceptance_audit_wiring_check,
     _chief_wake_check,
@@ -180,9 +183,6 @@ from acceptance.prose_guards.skill_rule_checks import (  # noqa: E402
     _skill_doc_links_check,
     _skill_git_rules_check,
     _unattended_worktree_mandate_check,
-)
-from acceptance.personal_data.personal_data_ratchet_gate import (  # noqa: E402
-    _personal_data_ratchet_check,
 )
 from acceptance.request_budget.request_budget_ratchet_gate import (  # noqa: E402
     _request_budget_ratchet_check,
