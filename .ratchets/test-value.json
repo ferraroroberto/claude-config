@@ -106,6 +106,7 @@
     "_venv_junction_guard_unit_checks": 35,
     "_venv_primary_guard_unit_checks": 18,
     "_warn_channel_unit_checks": 3,
+    "_webapp_port_check": 177,
     "_work_summary_unit_checks": 0,
     "acceptance_audit": 1,
     "active_issue": 5,
