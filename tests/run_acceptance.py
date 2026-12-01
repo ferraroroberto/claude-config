@@ -133,6 +133,7 @@ from acceptance.docs_index.index_drift_checks import _docs_index_check  # noqa: 
 from acceptance.docs_ratchet_gate import _docs_ratchet_check  # noqa: E402
 from acceptance.fleet_map.fleet_contracts_checks import _fleet_contracts_check  # noqa: E402
 from acceptance.fleet_map.fleet_guide_checks import _fleet_guide_check  # noqa: E402
+from acceptance.fleet_map.webapp_port_guard import _webapp_port_check  # noqa: E402
 from acceptance.fleet_scope_guard import _fleet_scope_guard_check  # noqa: E402
 from acceptance.glossary.glossary_ratchet_gate import _glossary_ratchet_check  # noqa: E402
 from acceptance.guard_checks.attribution_scan_checks import (
@@ -386,6 +387,10 @@ def _run_repo_guards(tally: Tally) -> None:
     # missing from it (fleet-config#640). run_unit3: skipped, not passed, when
     # there is no fleet beside this checkout to compare against.
     tally.run_unit3(_fleet_membership_drift_check)
+
+    # ---- a .fleet.toml port has a matching webapp_port in the example; an
+    # unread sibling declaration counts as skipped (fleet-config#2368).
+    tally.run_unit3(_webapp_port_check)
 
     # ---- an active repo needs a recognised gate, or it is dormant. Advisory:
     # the inputs are sibling checkouts (fleet-config#562).
