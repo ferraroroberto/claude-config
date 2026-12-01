@@ -20,12 +20,14 @@ from acceptance.shared import REPO, run_ratchet_script
 
 SCRIPT = REPO / "scripts" / "test_value_ratchet.py"
 
-# A few seconds over the ledger, plus the one coverage run of new units that new-test-value may make,
-# itself bounded by `coverage_timeout_s` in .fleet.toml. This only turns a hung child into NOT CONFIRMED.
+# A few seconds over the ledger, plus what new-test-value may run for a new unit: one coverage run and the
+# mutant step, bounded by `coverage_timeout_s` and `mutant_timeout_s` in .fleet.toml. Their sum stays under
+# this, which only turns a hung child into NOT CONFIRMED.
 RUN_TIMEOUT_S = 2000
 
 _NOT_CONFIRMED = ("NOT CONFIRMED -- a fact could not be established (no live unit report, no ledger, "
-                  "a missing or stale coverage map, no merge base), so the rules were not all checked")
+                  "a missing or stale coverage map, an unfinished mutant step, no merge base), so the rules "
+                  "were not all checked")
 
 
 def classify_exit(code: int) -> Tuple[bool, str]:
