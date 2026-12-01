@@ -22,7 +22,9 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 
+import ux_surface  # noqa: E402
 from owner_check import backfill, block, github, reclassify, repair, rule, step  # noqa: E402
+from ui_proof import merge_gate  # noqa: E402
 
 EXIT_NONE, EXIT_REQUIRED, EXIT_REFUSED, EXIT_UNKNOWN = 0, 1, 2, 3
 
@@ -111,6 +113,24 @@ def _finish_refusal(args: argparse.Namespace) -> Optional[str]:
     return None
 
 
+def _proof_exists_for(repo: str, files: Sequence[Tuple[str, str]]) -> Tuple[Optional[bool], str]:
+    """Can `ui_proof` answer `fresh` for these PR files: `(yes, no or None when it cannot be told, why)`.
+
+    It answers `n/a` for a repo with no design-gated UX surface and for a diff that
+    touches none of it, so asking for `fresh` there could never be met. The surface
+    is read from a local checkout of the PR's repo, never from the PR body.
+    """
+    checkout, _slug, why = merge_gate.resolve_checkout(Path.cwd(), f"{github.OWNER}/{repo}")
+    if checkout is None:
+        return None, why
+    found = ux_surface.trigger(checkout, changed=[path for _status, path in files])
+    if not found.applies:
+        return False, "no design-gated UX surface"
+    if found.touched == "no":
+        return False, "the diff touches no UX surface"
+    return True, ""
+
+
 def cmd_finish(args: argparse.Namespace) -> int:
     repo, number = args.ref
     refusal = _finish_refusal(args)
@@ -131,9 +151,16 @@ def cmd_finish(args: argparse.Namespace) -> int:
         print("SCHEDULED_READ=chief reason=a criterion only a later scheduled run can show")
     surface = rule.unproven_surface(issue["labels"], files, proven)
     if surface:
-        print(f"OWNER_CHECK=refused APPLIED=no reason=adds a new page or view ({surface}) with no visual proof; "
-              "a browser proves it, not the owner: run it and put VISUAL_PROOF=fresh in the PR body, then re-run")
-        return EXIT_REFUSED
+        provable, why = _proof_exists_for(pr_repo, files)
+        if provable is None:
+            print(f"OWNER_CHECK=unknown reason=adds a new page or view ({surface}) and cannot tell whether it "
+                  f"needs visual proof: {why}")
+            return EXIT_UNKNOWN
+        if provable:
+            print(f"OWNER_CHECK=refused APPLIED=no reason=adds a new page or view ({surface}) with no visual proof; "
+                  "a browser proves it, not the owner: run it and put VISUAL_PROOF=fresh in the PR body, then re-run")
+            return EXIT_REFUSED
+        print(f"VISUAL_PROOF=n/a surface={surface} reason={why}")
     decision = rule.decide(issue["labels"], issue["title"], issue["body"], files, args.verified,
                            getattr(args, "gaps", ()))
     label = block.LABELS[block.VALIDATE_AFTER]
