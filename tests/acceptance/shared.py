@@ -17,7 +17,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent.parent
 HOOKS = REPO / "hooks"
@@ -31,7 +32,7 @@ sys.path.insert(0, str(HOOKS))
 # Imported for the constant rather than re-spelled as a literal here: the env
 # var name is the hooks' own contract (fleet-config#835), and a rename must
 # break this import instead of silently un-scrubbing the suite's environment.
-from _lib import LAUNCHER_SESSION_ID_ENV_VAR, NO_WINDOW, SCHEDULED_RUN_ENV_VAR  # noqa: E402
+from _lib import LAUNCHER_SESSION_ID_ENV_VAR, NO_WINDOW, SCHEDULED_RUN_ENV_VAR, run_git  # noqa: E402
 
 # The exit code a standalone `tests/test_*.py` suite uses to say "I could not
 # establish my facts" -- distinct from 0 (ran, all passed) and from any other
@@ -248,6 +249,46 @@ def run_ratchet_script(
     ok, label = classify(code)
     check(f"{script.stem}: {label}", ok, output)
     return check.failures, check.total
+
+
+def make_checkout(root: Path, name: str, files: Dict[str, str], origin: Optional[str] = None) -> Path:
+    """A throwaway checkout whose one commit (on `main`) holds exactly `files`.
+
+    `origin` is written into the git config directly: the fixtures only need the
+    URL to be there, and a spawn per remote would count against the unit.
+    """
+    repo = root / name
+    repo.mkdir()
+    run_git(["-C", str(repo), "init", "-q", "-b", "main"])
+    for rel, text in files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    if files:
+        run_git(["-C", str(repo), "add", "-A"])
+    # An empty hooks path: a machine-wide commit hook would refuse the fixture author.
+    run_git(["-C", str(repo), "-c", f"core.hooksPath={root / 'no-hooks'}", "-c", "user.name=gate",
+             "-c", "user.email=gate@example.invalid", "-c", "commit.gpgsign=false",
+             "commit", "-q", "--allow-empty", "-m", "fixture"])
+    if origin:
+        with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write(f'[remote "origin"]\n\turl = {origin}\n')
+    return repo
+
+
+def spawns_during(call: Callable[[], object]) -> int:
+    """How many processes `call()` starts."""
+    started: list[int] = []
+    real = subprocess.Popen
+
+    class Counting(real):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            started.append(1)
+            super().__init__(*args, **kwargs)
+
+    with mock.patch.object(subprocess, "Popen", Counting):
+        call()
+    return len(started)
 
 
 def _subprocess_unit_check(label: str, test_file: str, routed_out: str | None = None) -> Tuple[int, int, int]:
