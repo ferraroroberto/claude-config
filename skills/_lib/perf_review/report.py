@@ -138,6 +138,22 @@ def poll_summary(leg: dict) -> Optional[dict]:
     return {"requests": leg["poll_requests"], "kb": round(leg.get("poll_bytes", 0) / 1024)}
 
 
+def background_summary(leg: dict) -> Optional[dict]:
+    """`{reads, latest_ms}` of the API reads that landed after the ready selector showed data, or None when none did.
+
+    They are a background refresh of data already on screen: reported beside the warm data check, never scored by it.
+    """
+    if not leg.get("background_reads"):
+        return None
+    return {"reads": list(leg["background_reads"]), "latest_ms": leg.get("background_ms")}
+
+
+def _background_line(b: dict) -> str:
+    paths = ", ".join(f"`{p}`" for p in b["reads"])
+    return (f"Warm relaunch boot data is scored when the ready selector showed data; {len(b['reads'])} API read(s) "
+            f"landed after it ({paths}, last at {_fmt(b['latest_ms'])} ms): a background refresh, not scored.")
+
+
 def _poll_line(label: str, p: dict) -> str:
     return (f"{label} figures leave out {p['requests']} periodic poll request(s) ({p['kb']} KB): steady-state traffic, "
             f"not the cost of opening the app.")
@@ -214,6 +230,8 @@ def verdict(probe: dict, load: dict, budgets: dict) -> dict:
         if cid == "cold.ready_ms":
             checks[-1].update(samples=cold_sampled["samples"], outliers=cold_sampled["outliers"])
         leg = cold if cid.startswith("cold.") else warm
+        if cid == "warm.data_ms" and warm_ok and background_summary(warm):
+            checks[-1]["background"] = background_summary(warm)
         if cid.endswith(".bytes_kb") and poll_summary(leg):
             checks[-1]["polls"] = poll_summary(leg)
         if cid.endswith(".bytes_kb") and checks[-1]["status"] == "fail":
@@ -331,6 +349,8 @@ def render_body(v: dict, run_id: str, build: Optional[str]) -> str:
             lines += ["", f"Largest responses behind \"{c['label']}\":", ""] + [f"- {_top_line(r)}" for r in c["top_responses"]]
         if c.get("split"):
             lines += ["", _split_line("Warm relaunch", c["split"])]
+        if c.get("background"):
+            lines += ["", _background_line(c["background"])]
         if c.get("polls"):
             lines += ["", _poll_line("Warm relaunch" if c["id"].startswith("warm.") else "Cold launch", c["polls"])]
     lines += ["", "## Endpoints", "", "| Endpoint | n | p50 ms | p95 ms | cold ms | Budget | |", "|---|---|---|---|---|---|---|"]
