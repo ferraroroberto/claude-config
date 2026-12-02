@@ -138,7 +138,8 @@ def run_gh(
 
 
 def run_git_bytes(
-    args: Sequence[str], *, check: bool = False, timeout: Optional[float] = None
+    args: Sequence[str], *, check: bool = False, timeout: Optional[float] = None,
+    input: Optional[bytes] = None, extra_env: Optional[Mapping[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     """`run_git` for the callers that need **raw bytes**, not decoded text.
 
@@ -151,11 +152,18 @@ def run_git_bytes(
     `subprocess.run(["git", …])` to get bytes, which also opted them out of
     `git_env()` — the wrapper is the *only* thing that had to be given up, so
     now it isn't.
+
+    `input` feeds a command that reads its requests from stdin (`cat-file
+    --batch-command`); without it stdin is closed, as everywhere else.
+    `extra_env` layers variables as `run_git` does.
     """
+    base = {**os.environ, **extra_env} if extra_env else None
+    kwargs: dict = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run(
         ["git", *args], capture_output=True, check=check, timeout=timeout,
-        creationflags=NO_WINDOW, env=git_env(), stdin=subprocess.DEVNULL,
+        creationflags=NO_WINDOW, env=git_env(base), **kwargs,
     )
+
 
 
 class Unreadable(Exception):
