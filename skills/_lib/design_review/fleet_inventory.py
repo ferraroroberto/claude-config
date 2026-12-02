@@ -101,9 +101,10 @@ def run_inventory_capture(rb: Rubric, specs: Dict[str, Dict[str, str]], devices:
             t, r = a["target"], collected[a["target"]]
             row = inventory_sweep.app_row(a, r["doc"], loader(t))
             prev = hashes.get(t) if isinstance(hashes.get(t), dict) else None
-            row["repeat"] = inventory_sweep.repeat_state(prev, row["commit"], row["inventory_hash"])
+            partial = inventory_sweep.is_partial(row["e2e"])
+            row["repeat"] = inventory_sweep.repeat_state(prev, row["commit"], row["inventory_hash"], partial=partial)
             row["previous_hash"] = (prev or {}).get("hash")
-            if row["inventory_hash"]:
+            if row["inventory_hash"] and not partial:
                 hashes[t] = {"commit": row["commit"], "hash": row["inventory_hash"], "stamp": dig["stamp"]}
             rows.append(row)
             entries = classify.entries_for(dig.get("inventory"), t)
