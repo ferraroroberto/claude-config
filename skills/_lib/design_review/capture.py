@@ -223,9 +223,11 @@ def vendored_components(scaffold_root: Optional[str]) -> Dict[str, object]:
 
     Read from `<scaffold>/.fleet.toml`'s `[components]` table (the entries under
     `_vendored/`) and each component's own stylesheets. A class used by several
-    components belongs to the one that leads a selector with it, else to the one
-    whose name prefixes it (`icon-button` styled inside `modal`), else to none
-    (`.icon`, `.app`): a class nobody owns marks no component. A component
+    components belongs to the one that leads a selector with it; when several do,
+    to the one the others `require` (`.settings-row`, restyled by `auto-update`,
+    stays `settings-group`'s), else to the one whose name prefixes it
+    (`icon-button` styled inside `modal`), else to none (`.icon`, `.app`): a class
+    nobody owns marks no component. A component
     with no classes (`base`, `icons`) is left out. `{"components": None, "error":
     why}` when there is no scaffold checkout or no catalog to read."""
     if not scaffold_root:
@@ -238,6 +240,7 @@ def vendored_components(scaffold_root: Optional[str]) -> Dict[str, object]:
     if not isinstance(table, dict) or not table:
         return {"components": None, "error": f"no [components] table in {root / '.fleet.toml'}"}
     uses: Dict[str, Dict[str, bool]] = {}
+    requires = {name: set(e.get("requires") or []) if isinstance(e, dict) else set() for name, e in table.items()}
     for name in sorted(table):
         src = table[name].get("src") if isinstance(table[name], dict) else None
         if not isinstance(src, str) or not src.startswith(VENDORED_PREFIX):
@@ -254,6 +257,8 @@ def vendored_components(scaffold_root: Optional[str]) -> Dict[str, object]:
     for cls in sorted(uses):
         by = uses[cls]
         cands = [k for k, leads in by.items() if leads] or list(by)
+        if len(cands) > 1:  # a dependent that restyles its dependency's class does not own it
+            cands = [k for k in cands if not requires.get(k, set()) & set(cands)] or cands
         owner = cands[0] if len(cands) == 1 else max(
             (k for k in cands if cls == k or cls.startswith(k + "-")), key=len, default=None)
         if owner:
