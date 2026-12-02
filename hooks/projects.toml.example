@@ -120,8 +120,8 @@ is_hub              = true
 [app-launcher-lite]
 cwd_prefix          = "E:/automation/app-launcher-lite"
 webapp_port         = 8465
-# Plain HTTP until webapp/certificates/ holds a pair (its serve_over = "auto").
-browser_scheme      = "http"
+# Serves HTTPS with HTTP/2 (its serve_over = "auto" finds webapp/certificates/).
+browser_scheme      = "https"
 # The recipe respawns the webapp only; the session host keeps running.
 session_host_port   = 8466
 tray_cmd            = "tray.bat"
