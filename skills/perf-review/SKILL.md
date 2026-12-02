@@ -103,6 +103,11 @@ What it measures:
     path is any path with an `/api/` segment, so an app mounted under
     `/admin/api/` is measured too (local-llm-hub#644). A boot-data check still
     `unmeasured` is a measurement gap, never a pass.
+  - With a visible `ready_selector`, boot data is what was on screen when it
+    showed: a read landing after it is a background refresh (playbook P6),
+    listed beside the check and not scored, so an app that paints saved data
+    need not delay its refresh past the boot window. With no selector, every
+    boot read counts.
 - **HTTP leg** (stdlib):
   - `/` plus every query-less `/api/` GET the boot made, each at the poll
     interval the page was seen using.

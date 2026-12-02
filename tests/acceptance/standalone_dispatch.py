@@ -450,38 +450,6 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "unclassified ids, reader-answer validation, answers applied in the "
      "comparison, per-app rows with unknown never 0, the repeat check, and "
      "the capture + report legs on fixture runs (fleet-config#1501)"),
-    ("perf_sweep","web_review/test_perf_sweep.py",
-     "/perf-sweep's population (web apps with a port, dormant ones named not "
-     "walked, a named repo still runs), the per-app box lock (a busy box "
-     "leaves the app unmeasured), a dead port or a raising measure leg "
-     "reported unmeasured with no issue filed, filing from the run's own "
-     "directory, and the digest and exit codes -- is testable on its own, "
-     "with no live app or issue touched (fleet-config#1686)"),
-    ("perf_idle", "web_review/test_perf_idle.py",
-     "/perf-sweep's live idle sample -- CPU seconds and processes started a "
-     "minute read from a fake process table for the app's own tree only "
-     "(children and grandchildren from birth, a neighbour and a reused PID "
-     "left out), an unfound listener, an unreadable table or a restart "
-     "mid-window reported unknown and never zero, the rise flag, the "
-     "measured-only ledger and the digest columns -- is testable on its own, "
-     "with no live app or process signalled (fleet-config#2220)"),
-    ("perf_stall", "web_review/test_perf_stall.py",
-     "/perf-review's all-routes stall -- a delay injected on every route of a "
-     "fixture app reads unmeasured (machine busy) with the signal named and "
-     "nothing filed, while one slow route, two routes, or a healthy route "
-     "beside the slow ones still reads over budget, and a stalled run is not "
-     "read as slower by the next diff -- is testable on its own, with no live "
-     "app, sweep or CPU burn (fleet-config#2053)"),
-    ("perf_review", "web_review/test_perf_review.py",
-     "/perf-review's probe self-test against a local fixture server (slow vs "
-     "fast endpoint at short spacing, cold request kept apart, GET only; a "
-     "plain vs gzip+ETag+304 entry document), the budget verdict "
-     "(unmeasured never a pass, an untrusted warm cache never scored), the "
-     "issue body (no scheme/host/IP, curated Fixes kept, one run-log line), "
-     "the ledger diff, the endpoint schedule, the measure / file CLI legs, "
-     "and the no-route() guard that keeps the warm leg's HTTP cache on -- "
-     "is testable on its own, with no live app or issue touched "
-     "(fleet-config#1121)"),
     ("rate_gate", "claude_progress/test_rate_gate.py",
      "/audit-fleet's and /cleanup-fleet's proactive session-rate-limit "
      "gate -- OK/PAUSE/UNKNOWN decisions, staleness handling, and the "

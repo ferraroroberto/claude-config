@@ -514,35 +514,7 @@ finally:
             sys.modules[_k] = _v
 
 
-def row(path: str, start: float, nbytes: int, method: str = "GET", cached: bool = False) -> dict:
-    return {"path": path, "method": method, "start": start, "end": start + 0.05, "bytes": nbytes, "cached": cached}
-
-
-boot_rows = [row("/", 0.0, 4000), row("/static/app.js", 0.1, 60000), row("/api/status", 0.3, 2000),
-             row("/api/status", 5.3, 2000), row("/api/status", 10.3, 2000)]
-boot = load_mod.summarize_rows(boot_rows, 8000)
-check(boot["requests"] == 3 and boot["poll_requests"] == 2 and boot["poll_bytes"] == 4000,
-      f"one boot request and two later polls of a path: requests=1 for it, poll_requests=2, poll_bytes=4000 ({boot})")
-check(boot["bytes"] == 66000 and boot["api_bytes"] == 2000 and boot["asset_bytes"] == 64000,
-      "the polls' bytes are in poll_bytes, not in bytes, api_bytes or asset_bytes")
-check(sum(r["path"] == "/api/status" for r in boot["top_responses"]) == 1,
-      "top_responses lists the boot response of a polled path once, never its polls")
-burst = load_mod.summarize_rows([row("/api/units", 0.2, 900), row("/api/units", 0.8, 900), row("/api/units", 1.7, 900)], 8000)
-check(burst["requests"] == 3 and burst["poll_requests"] == 0,
-      f"requests to one path each inside the 1.0 s gap of the last are all boot traffic ({burst})")
-mixed = load_mod.summarize_rows([row("/api/a", 0.0, 100), row("/api/b", 0.2, 100), row("/api/a", 2.0, 100)], 8000)
-check(mixed["requests"] == 2 and mixed["poll_requests"] == 1, "the gap is per path: another path's request in between resets nothing")
-nonapi = load_mod.summarize_rows([row("/static/x.js", 0.0, 10), row("/static/x.js", 9.0, 10)], 8000)
-check(nonapi["requests"] == 2 and nonapi["poll_requests"] == 0, "a repeat request to a non-/api/ path is never a poll")
-post = load_mod.summarize_rows([row("/api/save", 0.0, 10, "POST"), row("/api/save", 9.0, 10, "POST")], 8000)
-check(post["requests"] == 2 and post["poll_requests"] == 0 and post["non_get"] == ["POST /api/save"] * 2,
-      "a POST is never a poll, and non-GET requests are still reported")
-cached_poll = load_mod.summarize_rows([row("/api/status", 0.0, 10), row("/api/status", 5.0, 10, cached=True)], 8000)
-check(cached_poll["requests"] == 1 and cached_poll["from_cache"] == 0 and cached_poll["poll_requests"] == 1
-      and cached_poll["poll_bytes"] == 0, "a poll served from cache is a poll: out of requests and from_cache, no bytes")
-late = load_mod.summarize_rows([row("/api/status", 0.0, 10), row("/api/status", 9.0, 10)], 8000)
-check(late["data_ms"] == 50, "boot data landing reads the first completion of the path, never a later poll")
-check(load_mod.summarize_rows([], 8000)["requests"] == 0, "an empty leg summarises to zero requests")
+# The row summary itself is tested in test_perf_rows.py.
 
 polled_warm = leg(cache="trusted", bytes=40 * 1024, poll_requests=7, poll_bytes=90 * 1024)
 pv = report.verdict(probe, {"legs": {"android_cold": leg(), "android_warm": polled_warm}}, budgets)
