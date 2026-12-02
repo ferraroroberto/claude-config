@@ -56,9 +56,11 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -605,15 +607,9 @@ def e2e_screens(capture_dir: Path, shots: Path) -> Dict[str, List]:
     return out
 
 
-def prepare_e2e_dir(python: str, run_dir: Path, params: Dict[str, object], review: Dict[str, object],
+def prepare_e2e_dir(python: str, cap: Path, params: Dict[str, object], review: Dict[str, object],
                     scaffold: str) -> Dict[str, Optional[str]]:
-    """Build `<run_dir>/e2e/` for the hook: `{dir, geometry, error}`. Files left by an earlier run there are removed
-    first, so a stale capture can never read as this run's."""
-    cap = run_dir / E2E_DIR
-    runtime_files.make_dirs(cap, parents=True, exist_ok=True)
-    for stale in cap.iterdir():
-        if stale.is_file():
-            stale.unlink()
+    """Build the hook's hand-off folder `cap`: `{dir, geometry, error}`."""
     try:
         proc = subprocess.run([python, str(WALK_PY), "--emit-script", str(cap / "script.js"), "--scaffold", scaffold],
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -629,6 +625,30 @@ def prepare_e2e_dir(python: str, run_dir: Path, params: Dict[str, object], revie
     if isinstance(key, str) and key:
         runtime_files.save_text(cap / "capture.json", json.dumps({"theme_storage_key": key}), encoding="utf-8")
     return {"dir": str(cap), "geometry": geometry, "error": None}
+
+
+def handoff_dir() -> Path:
+    """A fresh temp folder the suite writes its captures to.
+
+    Never the run dir: that sits in the hooks state folder, and a suite that guards the live fleet state refuses
+    every write there (app-launcher's tests/_live_state_guard.py), so its captures would all fail."""
+    return Path(tempfile.mkdtemp(prefix="design-review-e2e-"))
+
+
+def settle_capture(handoff: Path, run_dir: Path) -> Path:
+    """Move what the suite left in `handoff` into `<run_dir>/e2e/` and remove `handoff`; return the kept folder.
+
+    Files an earlier run left there are removed first, so a stale capture can never read as this run's."""
+    cap = run_dir / E2E_DIR
+    runtime_files.make_dirs(cap, parents=True, exist_ok=True)
+    for stale in cap.iterdir():
+        if stale.is_file():
+            stale.unlink()
+    for path in handoff.iterdir():
+        if path.is_file():
+            runtime_files.move(path, cap / path.name)
+    shutil.rmtree(handoff, ignore_errors=True)
+    return cap
 
 
 def run_e2e_suite(python: str, root: Path, command: List[str], capture_dir: Path, log_path: Path,
@@ -755,14 +775,16 @@ def measure_e2e(doc: Dict[str, object], target: Target, run_dir: Path, scaffold:
         return unmeasured("E2E_HOOK_MISSING", f"no vendored surface() hook at {hook or '(no repo root)'}: copy "
                           "project-scaffolding's tests/e2e/_surface.py in and track it as `surface_capture`")
     python = str(doc["interpreter"])
-    prep = prepare_e2e_dir(python, run_dir, doc["params"], target.review, scaffold)  # type: ignore[arg-type]
-    rec["capture_dir"], rec["geometry"] = prep["dir"], prep["geometry"]
+    handoff = handoff_dir()
+    prep = prepare_e2e_dir(python, handoff, doc["params"], target.review, scaffold)  # type: ignore[arg-type]
+    rec["geometry"] = prep["geometry"]
     if prep["error"]:
+        rec["capture_dir"] = str(settle_capture(handoff, run_dir))
         return unmeasured("E2E_SCRIPT_FAILED", str(prep["error"]))
     log_path = run_dir / E2E_LOG
     rec["log"] = str(log_path)
     toplevel, before, tree_error = _tree_state(Path(target.root))
-    run = run_e2e_suite(python, Path(target.root), list(block["command"]), Path(str(prep["dir"])), log_path,  # type: ignore[arg-type]
+    run = run_e2e_suite(python, Path(target.root), list(block["command"]), handoff, log_path,  # type: ignore[arg-type]
                         float(block["timeout_s"]))  # type: ignore[arg-type]
     rec["returncode"], rec["timed_out"] = run["returncode"], run["timed_out"]
     if toplevel is None:
@@ -770,7 +792,8 @@ def measure_e2e(doc: Dict[str, object], target: Target, run_dir: Path, scaffold:
                        "detail": f"the target tree's state was not read before the run, so nothing was restored: {tree_error}"}
     else:
         rec["tree"] = restore_tree(toplevel, before)
-    got = e2e_screens(Path(str(prep["dir"])), run_dir / "shots")
+    got = e2e_screens(handoff, run_dir / "shots")
+    rec["capture_dir"] = str(settle_capture(handoff, run_dir))
     screens = got["screens"]
     rec["surfaces"] = sorted({str(s["surface"]) for s in screens})
     rec["screens"], rec["duplicates"], rec["unreadable"] = len(screens), got["duplicates"], got["unreadable"]

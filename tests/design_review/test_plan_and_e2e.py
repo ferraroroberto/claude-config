@@ -325,9 +325,11 @@ def _e2e_run(command, timeout_s=60, run_name="e2e-run", doc=None, review_extra=N
 
 
 # Stands in for a suite whose tests call surface(): writes the hook's two files per theme, then exits with argv[1].
+# Like a suite that guards the live fleet state, it refuses (exit 3) a capture folder under the hooks state folder.
 _E2E_WRITES = (
     "import json, os, pathlib, sys\n"
     "d = pathlib.Path(os.environ['DESIGN_SURFACE_CAPTURE'])\n"
+    f"sys.exit(3) if pathlib.Path({str(STATE.resolve())!r}) in d.resolve().parents else None\n"
     "for t in ('dark', 'light'):\n"
     "    m = None if len(sys.argv) > 2 else {'text': {'sizes': {}}}\n"
     "    (d / f'jobs.sort-sheet.{t}.json').write_text(json.dumps({'surface': 'jobs.sort-sheet', 'theme': t, "
@@ -404,6 +406,9 @@ check((_e_cap / "script.js").is_file() and "__GEOMETRY__" not in (_e_cap / "scri
       and json.loads((_e_cap / "params.json").read_text(encoding="utf-8")) == measure.default_params()
       and not (_e_cap / "capture.json").exists() and _e_ok["geometry"] == "GEOMETRY_MISSING",
       f"the capture dir holds the walk's own page script and params, no capture.json without a theme key -- geometry {_e_ok['geometry']}")
+check(Path(str(_e_ok["capture_dir"])) == _e_ok_run / "e2e",
+      "the suite writes to a temp hand-off folder, never under the hooks state folder a suite may guard, and what "
+      "it leaves there settles into the run dir's e2e/")
 _e_doc_p, _e_part, _ = _e2e_run(["-c", _E2E_WRITES, "1"], run_name="e2e-run-partial")
 check(_e_part["unmeasured"] is None and len(_e_doc_p["screens"]) == 2 and "exited 1 after capturing" in str(_e_part["note"]),
       f"a suite that fails after capturing keeps its screens, with a note -- {_e_part['note']}")
