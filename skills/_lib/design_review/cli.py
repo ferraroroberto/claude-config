@@ -44,7 +44,7 @@ skill can read the result back without parsing JSON:
                   MEASURED=<n> UNMEASURED_APPS=<name:reason,...>|none SPEC= SCAFFOLD= PROMOTED= JUDGMENT=skipped
                   FILING=dry-run|filed [ISSUE=<repo> <url|body path>] DIGEST= DIGEST_HTML=
                   with --inventory, and from fleet-report, also: SWEEP_APP=<name> unmeasured= e2e= tree= surfaces= never_walked=
-                  not_walked= screens= classified= unclassified= repeat=identical|changed|commit changed|first|unmeasured
+                  not_walked= screens= classified= unclassified= repeat=identical|changed|commit changed|first|partial|unmeasured
                   NOT_WALKED_NONZERO=<name:n|unknown,...>|none CLASSIFY=<name> entries= answered= PROMPT= ANSWERS=
                   [CLASSIFY_PROBLEM=<name> <why>] DIVERGENCES=<name:n,...>|none
 

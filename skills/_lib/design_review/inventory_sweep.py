@@ -7,8 +7,10 @@ module turns those runs into what the sweep reports beside the cross-app compari
   * one row per app: its surface-map entry count, the entries no screen showed, the overlays the run never
     opened (`NOT_WALKED`), the e2e outcome, the inventory's screen count and hash, and the repeat check;
   * the repeat check: the inventory hash against the previous inventory sweep of the same app. `identical` and
-    `changed` compare two captures at the same commit; `commit changed` and `first` compare nothing. Only
-    `identical` shows that a re-run on an unchanged tree gave the same inventory;
+    `changed` compare two captures at the same commit; `commit changed` and `first` compare nothing, and
+    neither does `partial`: the e2e suite was killed or failed after capturing, so which screens it reached is
+    timing, and that inventory is not kept as the next sweep's baseline. Only `identical` shows that a re-run on
+    an unchanged tree gave the same inventory;
   * a summary of the comparison's divergences by text role, by action, by bespoke kind and by choice, with the
     count of divergences per app.
 
@@ -26,7 +28,9 @@ An app the sweep could not measure keeps its `unmeasured` reason and every count
 Public surface:
 
     inventory_hash(app_inv)              -> str | None
-    repeat_state(previous, commit, hash) -> "identical" | "changed" | "commit changed" | "first" | "unmeasured"
+    repeat_state(previous, commit, hash, partial=False)
+                                         -> "identical" | "changed" | "commit changed" | "first" | "partial" | "unmeasured"
+    is_partial(e2e_state)                -> bool
     app_row(row, doc, app_inv)           -> dict
     summary(section)                     -> dict
     render_section(sweep)                -> html
@@ -41,7 +45,10 @@ from typing import Dict, Optional
 
 from . import inventory, report
 
-REPEAT_STATES = ("identical", "changed", "commit changed", "first", "unmeasured")
+REPEAT_STATES = ("identical", "changed", "commit changed", "first", "partial", "unmeasured")
+# A suite that captured surfaces and then was killed at its timeout, or exited non-zero: its screens are kept, but
+# which ones it reached depends on timing, so the capture is partial, never `ok`.
+PARTIAL_E2E = ("E2E_TIMEOUT_AFTER_CAPTURE", "E2E_FAILED_AFTER_CAPTURE")
 SUMMARY_CLASSES = {"INV-01": "by_role", "INV-02": "by_action", "INV-03": "bespoke", "INV-04": "choices"}
 
 
@@ -53,10 +60,17 @@ def inventory_hash(app_inv: Optional[dict]) -> Optional[str]:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def repeat_state(previous: Optional[dict], commit: Optional[str], digest: Optional[str]) -> str:
+def is_partial(e2e_state: Optional[str]) -> bool:
+    """True when the app's e2e suite stopped after capturing (`PARTIAL_E2E`)."""
+    return e2e_state in PARTIAL_E2E
+
+
+def repeat_state(previous: Optional[dict], commit: Optional[str], digest: Optional[str], partial: bool = False) -> str:
     """This capture against the previous one recorded for the app (`{commit, hash}`)."""
     if not digest:
         return "unmeasured"
+    if partial:
+        return "partial"
     if not previous or not previous.get("hash"):
         return "first"
     if not commit or previous.get("commit") != commit:
@@ -68,10 +82,15 @@ def _e2e_state(doc: dict) -> str:
     e2e = doc.get("e2e")
     if not isinstance(e2e, dict):
         return "not run"
-    for key in ("unmeasured", "warning"):
-        note = e2e.get(key)
-        if isinstance(note, dict) and note.get("reason"):
-            return str(note["reason"])
+    unmeasured, warning = e2e.get("unmeasured"), e2e.get("warning")
+    if isinstance(unmeasured, dict) and unmeasured.get("reason"):
+        return str(unmeasured["reason"])
+    if e2e.get("timed_out"):  # a partial capture outranks a theme warning
+        return PARTIAL_E2E[0]
+    if e2e.get("returncode") not in (0, None):
+        return PARTIAL_E2E[1]
+    if isinstance(warning, dict) and warning.get("reason"):
+        return str(warning["reason"])
     return "ok"
 
 

@@ -15,11 +15,12 @@ This is fleet mode's loop with every app measured by `measure --e2e`: the app's 
 Read the fleet lines from `fleet.md` plus:
 
 - `SWEEP_APP=<app> unmeasured= e2e= tree= surfaces= never_walked= not_walked= screens= classified= unclassified= repeat=`
+  - `e2e` is the suite's outcome: `ok`, an `unmeasured` reason, or `E2E_TIMEOUT_AFTER_CAPTURE` / `E2E_FAILED_AFTER_CAPTURE` when it was killed at its timeout or exited non-zero after capturing. Those captures are kept but partial, never `ok`.
   - `tree` is what the suite left in the app's checkout. `E2E_TREE_RESTORE_FAILED=<app>` means it is left changed: stop and report it before anything else.
   - `surfaces` is the app's surface-map entry count.
   - `never_walked` is the map entries no screen showed.
   - `not_walked` is the open-overlay count the run never opened (`NOT_WALKED`).
-  - `repeat` compares the inventory hash with the app's previous inventory sweep. `identical` or `changed` means the same commit. `commit changed` or `first` means nothing was compared.
+  - `repeat` compares the inventory hash with the app's previous inventory sweep. `identical` or `changed` means the same commit. `commit changed` or `first` means nothing was compared. `partial` means the suite stopped after capturing, so nothing was compared and that inventory is not the next sweep's baseline.
   - `unknown` is a state: an app whose count could not be established is never 0.
 - `NOT_WALKED_NONZERO=<app:n|unknown,...>|none`: every adopted app should be `none` here.
 - `CLASSIFY=<app> entries= answered= PROMPT= ANSWERS=`: one per app with unclassified controls.
