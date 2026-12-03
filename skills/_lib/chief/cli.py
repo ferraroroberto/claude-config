@@ -82,6 +82,8 @@ def _add_read_commands(sub: argparse._SubParsersAction) -> None:
     d.add_argument("--brief-file", default=None,
                    help="lane brief, delivered in the launch command (#944)")
     d.add_argument("--yolo-confirmed", action="store_true")
+    d.add_argument("--owner-asked", action="store_true",
+                   help="the owner asked for this lane: at worker cap 0, start it if no chief lane is in flight")
     d.add_argument("--allow-during-fleet-job", action="store_true",
                    help="dispatch a fleet-wide brief while a fleet-wide job runs (#1078)")
     d.add_argument("--base-url", default=launcher.DEFAULT_BASE_URL)

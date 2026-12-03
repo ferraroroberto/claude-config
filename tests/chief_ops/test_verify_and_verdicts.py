@@ -94,7 +94,7 @@ try:
     co.launcher._request = _fake_request
     args = argparse.Namespace(
         repo="app-launcher", number=528, mode="start", model=None,
-        brief_file=None, yolo_confirmed=False, base_url=co.DEFAULT_BASE_URL,
+        brief_file=None, yolo_confirmed=False, owner_asked=False, base_url=co.DEFAULT_BASE_URL,
         allow_during_fleet_job=False, effort=None,
     )
     rc = co.cmd_dispatch(args)
@@ -141,7 +141,7 @@ try:
     co.launcher._request = _zero_cap_request
     args = argparse.Namespace(
         repo="app-launcher", number=528, mode="start", model=None,
-        brief_file=None, yolo_confirmed=False, base_url=co.DEFAULT_BASE_URL,
+        brief_file=None, yolo_confirmed=False, owner_asked=False, base_url=co.DEFAULT_BASE_URL,
     )
     co.launcher.fetch_issue_state = lambda repo, number, owner=None: {"labels": []}
     rc = co.cmd_dispatch(args)
