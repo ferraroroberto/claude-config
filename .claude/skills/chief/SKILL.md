@@ -241,7 +241,8 @@ just the launcher call):
 
 - Start an issue: `chief_ops.py dispatch <repo> <number> [--mode
   start|yolo] [--model sonnet|opus|fable|luna|grok] [--effort E] [--brief-file <path>] [--owner-asked]` —
-  **refuses** (prints `REFUSED=...`, no session spawned) if that repo
+  **refuses** (prints `REFUSED=...`, no session spawned) if the session list
+  is unread (`sessions not read`: retry, never a free slot), if that repo
   already has a live session, if the worker cap is at/over, if `--mode yolo`
   is given without `--yolo-confirmed`, or if the brief file is missing or
   empty. Pass `--yolo-confirmed` only when the user's message contained the

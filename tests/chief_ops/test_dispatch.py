@@ -60,12 +60,13 @@ check(
 
 _STATE_DIR = Path(tempfile.mkdtemp(prefix="chief_ops_dispatch_scope_"))
 _OLD_STAMP = "2026-01-01T00:00:00Z"  # a mark long past the spawn-settle window
+_SESSIONS_READ = {"available": True, "error": None}
 
 
 def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=None,
                   jobs=None, allow_during_fleet_job=False, start_exc=None, model=None,
                   catalog=(), effort=None, echo_effort=False, issue_state=None, worker_cap=3, scope=None, managed=None,
-                  owner_asked=False):
+                  owner_asked=False, live_sessions=_SESSIONS_READ):
     posted = []
     requested = []
     _run_dispatch.start_timeout = None
@@ -81,7 +82,10 @@ def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=No
                 raise catalog
             return {"model_catalog": {"codex": catalog}}
         if path == "/api/board":
-            return {"columns": {"claude_turn": cards, "your_turn": []}}
+            board_payload = {"columns": {"claude_turn": cards, "your_turn": []}}
+            if live_sessions is not None:
+                board_payload["live_sessions"] = live_sessions
+            return board_payload
         if path == "/api/board/chief/settings":
             cap_settings = {"worker_cap": worker_cap}
             if scope is not None:
@@ -376,6 +380,25 @@ try:
               f"cmd_dispatch --brief-file: {_name} is refused before any request")
 finally:
     shutil.rmtree(_brief_tmp, ignore_errors=True)
+
+
+# ---- an unread session list is neither zero lanes nor a free repo ------------
+#
+# When the launcher cannot read the session-host it still answers `/api/board`,
+# with no live cards and `live_sessions.available: false`. Counting that would
+# start a lane past the cap, on a repo another lane holds.
+
+_unread = {"available": False, "error": "session-host unreachable"}
+for _cap, _asked in ((0, True), (1, False), (3, False)):
+    rc, posted = _run_dispatch([], _CHIEF_SID, worker_cap=_cap, owner_asked=_asked, live_sessions=_unread)
+    _out = _run_dispatch.last_output
+    check(rc == 1 and posted == [] and "REFUSED=sessions not read: session-host unreachable" in _out
+          and "worker cap:" not in _out and "repo already has" not in _out,
+          f"cmd_dispatch: cap {_cap} with an unread session list refuses with its own reason")
+for _label, _section in (("no live_sessions section", None), ("a section without `available`", {"error": None})):
+    rc, posted = _run_dispatch([], _CHIEF_SID, live_sessions=_section)
+    check(rc == 1 and posted == [] and "REFUSED=sessions not read: " in _run_dispatch.last_output,
+          f"cmd_dispatch: a Board payload with {_label} is not confirmed, never an empty fleet")
 
 
 # ---- cmd_dispatch timeout: an unconfirmed spawn is not a failure (#1329) ----
