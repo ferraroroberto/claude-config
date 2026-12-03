@@ -189,6 +189,10 @@ from acceptance.prose_guards.skill_rule_checks import (  # noqa: E402
 from acceptance.request_budget.request_budget_ratchet_gate import (  # noqa: E402
     _request_budget_ratchet_check,
 )
+from acceptance.run_env.git_config import (  # noqa: E402
+    _git_global_config_check,
+    isolated_global_config,
+)
 from acceptance.run_history.tally import Tally  # noqa: E402
 from acceptance.runtime_write.runtime_write_ratchet_gate import (  # noqa: E402
     _runtime_write_probe_check,
@@ -518,18 +522,22 @@ def main() -> int:
 def _run_all() -> int:
     seed_fleet_list_env()
     tally = Tally()
-    # The runtime write bracket spans every check, so a log or state file any of
-    # them leaves under a code folder fails the probe by name.
-    tally.run_unit(_runtime_write_snapshot_check)
-    # Every check but the last two runs with its in-process state dir redirected, so the run's own state
-    # writes are attributable and a live session's are not mistaken for them.
-    with state_dir_redirected():
-        _run_checks(tally)
-    # Last but the probe: it reads this run's live unit and spawn reports, so every other unit is in them,
-    # and the machine's unit ledger, coverage map and fresh-clone counts, which live in the real state dir.
-    tally.run_unit(_clone_spawn_parity_check)
-    tally.run_unit(_test_value_ratchet_check)
-    tally.run_unit(_runtime_write_probe_check)
+    # Every check's git works on a copy of the global config: none can write the user's.
+    with isolated_global_config():
+        # The runtime write bracket spans every check, so a log or state file any of
+        # them leaves under a code folder fails the probe by name.
+        tally.run_unit(_runtime_write_snapshot_check)
+        # Every check but the last two runs with its in-process state dir redirected, so the run's own state
+        # writes are attributable and a live session's are not mistaken for them.
+        with state_dir_redirected():
+            _run_checks(tally)
+        # After every other check, so a global config write by any of them is seen.
+        tally.run_unit(_git_global_config_check)
+        # Last but the probe: it reads this run's live unit and spawn reports, so every other unit is in them,
+        # and the machine's unit ledger, coverage map and fresh-clone counts, which live in the real state dir.
+        tally.run_unit(_clone_spawn_parity_check)
+        tally.run_unit(_test_value_ratchet_check)
+        tally.run_unit(_runtime_write_probe_check)
 
     print()
     print(f"Total: {tally.total} | Failed: {tally.failures} | Skipped: {tally.skipped}")
