@@ -61,6 +61,8 @@
           launch -AppName "my-app" -ScriptDir "<repo>" -VenvDir "<repo>\.venv" `
           -TrayMatch "launcher\.py\s+tray" -Ports "8445" `
           -TrayLaunch "launcher.py tray" -Restart
+        A restart stops each tray's whole process tree. An app whose tray tree holds
+        servers that must outlive a restart adds -SpareMatch "<regex>".
 #>
 [CmdletBinding()]
 param(
@@ -94,7 +96,11 @@ param(
     [string] $VersionUrl,
 
     # launch: bounded stale-serve detection.
-    [int] $VerifyTimeoutSeconds = 30
+    [int] $VerifyTimeoutSeconds = 30,
+
+    # launch: regex over a command line. A matching process in the tray's tree,
+    # and everything it started, survives the restart. Blank stops the whole tree.
+    [string] $SpareMatch
 )
 
 # Scope every match by the holder's CommandLine containing this repo's .venv path
@@ -299,10 +305,53 @@ function Invoke-ReclaimPorts {
     return [int] $survivors
 }
 
+# The trays and everything they started, parents first, minus each -SpareMatch
+# process and its own children. A "child" created before its parent is a stranger
+# holding a reused parent PID. `taskkill /T` cannot leave a branch out.
+function Select-TreeProcessIds {
+    param([int[]] $RootIds)
+    $all = @(Get-CimInstance Win32_Process)
+    $queue = New-Object System.Collections.Queue
+    $seen = @{}
+    foreach ($process in $all) {
+        if ($RootIds -contains $process.ProcessId) { $queue.Enqueue($process) }
+    }
+    while ($queue.Count -gt 0) {
+        $process = $queue.Dequeue()
+        $id = [int] $process.ProcessId
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        if ($SpareMatch -and $process.CommandLine -match $SpareMatch) {
+            Write-Host ("Leaving {0} (PID {1}) running" -f $process.Name, $id)
+            continue
+        }
+        $id
+        foreach ($child in $all) {
+            if ($child.ParentProcessId -eq $id -and $child.CreationDate -ge $process.CreationDate) {
+                $queue.Enqueue($child)
+            }
+        }
+    }
+}
+
+# A pattern that does not parse fails each -match without stopping the script, so
+# every process it was meant to keep would be selected. Checked before any stop.
+function Assert-SpareMatchParses {
+    if (-not $SpareMatch) { return }
+    try { [void] [regex]::new($SpareMatch) }
+    catch { throw ("restart refused: -SpareMatch is not a valid regex. Nothing was stopped. {0}" -f $_.Exception.Message) }
+}
+
 function Stop-TrayProcesses {
     param([int[]] $ProcessIds)
-    foreach ($trayProcessId in $ProcessIds) {
-        & taskkill /T /F /PID $trayProcessId > $null 2>&1
+    if (-not $SpareMatch) {
+        foreach ($trayProcessId in $ProcessIds) {
+            & taskkill /T /F /PID $trayProcessId > $null 2>&1
+        }
+        return
+    }
+    foreach ($treeProcessId in @(Select-TreeProcessIds -RootIds $ProcessIds)) {
+        & taskkill /F /PID $treeProcessId > $null 2>&1
     }
 }
 
@@ -577,6 +626,7 @@ switch ($Action) {
 
         $before = $null
         if ($Restart) {
+            Assert-SpareMatchParses
             Assert-NoOtherCheckout
             $before = Get-RestartBaseline
             if ($trayPids.Count -gt 0) {
