@@ -191,7 +191,8 @@ class FakeLauncher:
             self.board_reads += 1
             if self.board_reads == 2:
                 self.cards.extend(self.late_cards)
-            return {"columns": {"claude_turn": list(self.cards), "your_turn": []}}
+            return {"columns": {"claude_turn": list(self.cards), "your_turn": []},
+                    "live_sessions": {"available": True}}
         if path == "/api/jobs":
             return {"jobs": []}
         if path == "/api/board/issues/start":
