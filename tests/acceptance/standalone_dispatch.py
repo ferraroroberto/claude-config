@@ -639,6 +639,10 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "refuse-on-divergence contract, and the route fail-safe (no "
      "classifier -> explicit unknown, broken classifier -> full) -- is "
      "testable on its own against synthetic trees (fleet-config#556)"),
+    ("mac_premerge_check", "e2e/test_mac_premerge_check.py",
+     "/issue-finish's pre-merge Mac check -- adopter and routing conditions, the routed tests passed on, "
+     "fail blocking while unknown does not, and no unsettled run reading as a pass -- with routing, ssh "
+     "and git injected (fleet-config#2402)"),
     ("transcript_capture", "hooks/test_transcript_capture.py",
      "native readers, opt-in routing, session/fork identity and non-destructive rebuilds (#753)"),
     ("conversation_search", "hooks/test_conversation_search.py",
