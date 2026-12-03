@@ -110,8 +110,11 @@ def _import_hook():
 
 def _held_checks(check: _Checker, tmp: Path) -> None:
     code, err, _ = _stop(tmp, _seed(tmp, [_bash("bgate1")]))
-    check("lane_background: running background command -> held (exit 2), names the task and TaskOutput",
-          code == 2 and "bgate1" in err and "TaskOutput" in err, err[:300])
+    check("lane_background: running background command -> held (exit 2), names the task",
+          code == 2 and "bgate1" in err, err[:300])
+    # The hook cannot tell which tools a session has, so the hold must name none.
+    named = [tool for tool in ("TaskOutput", "BashOutput", "TaskStop") if tool in err]
+    check("lane_background: the hold text names no harness tool", code == 2 and not named, f"{named}: {err[:300]}")
     code, err, _ = _stop(tmp, _seed(tmp, [_monitor("bmon1")]))
     check("lane_background: armed Monitor inside its expiry -> held", code == 2 and "Monitor bmon1" in err, err[:200])
     code, err, _ = _stop(tmp, _seed(tmp, [_agent("a1b2c3d4e5f6a7b8c")]))
