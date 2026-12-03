@@ -112,7 +112,7 @@ window.CONFIG = {
     },
     {
       "nm": "design-review",
-      "ds": "Score a running fleet web app's rendered design in-browser (phone/desktop × light/dark) with rubric, fresh-context judge, ledger…",
+      "ds": "Score a running web app's rendered design in-browser (phone/desktop, light/dark) with rubric, fresh-context judge, ledger diff, n…",
       "scope": "repo"
     },
     {
@@ -127,7 +127,7 @@ window.CONFIG = {
     },
     {
       "nm": "downstream-sync",
-      "ds": "Hand a local copy's own features back to the outside source repo it was built from, as specs — list the local work the source lac…",
+      "ds": "Hand a local copy's own features back to its outside source repo as specs — list local work the source lacks (read-only), owner p…",
       "scope": "repo"
     },
     {
@@ -212,7 +212,7 @@ window.CONFIG = {
     },
     {
       "nm": "upstream-sync",
-      "ds": "Bring an outside source repo's merged work into the local copy built from it — read the `[upstream]` watermark in `.fleet.toml`,…",
+      "ds": "Port an outside source repo's merged work into the local copy built from it — survey items since the `.fleet.toml` `[upstream]` w…",
       "scope": "repo"
     }
   ],
@@ -265,6 +265,11 @@ window.CONFIG = {
     {
       "nm": "fleet-health",
       "ds": "Weekly hardware health checkup of every fleet machine — capture each box's resource envelope through its own hub, diff against la…",
+      "sched": true
+    },
+    {
+      "nm": "handover-distill",
+      "ds": "Distill the chief's append-only handover log into a short current-state file plus a dated archive, so a chief session starts on t…",
       "sched": true
     },
     {
@@ -464,7 +469,7 @@ window.CONFIG = {
       "ev": "PreToolUse · Bash·PowerShell",
       "block": true,
       "reach": "Claude + Codex",
-      "ds": "Block dangerous kill / push / commit-bypass patterns."
+      "ds": "Block dangerous kill / push / commit-bypass / restart patterns."
     },
     {
       "nm": "venv_discipline",
