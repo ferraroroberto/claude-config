@@ -435,7 +435,9 @@ def _worker_cap_inputs(chief_settings: Dict[str, Any]) -> Tuple[int, Optional[Se
     """`(cap, managed_sids, scope_error)` from the launcher's chief settings: the cap, the session
     ids the cap counts (`None` counts every live session), and why the scope is unconfirmed."""
     raw_cap = chief_settings.get("worker_cap")
-    cap = int(raw_cap) if raw_cap is not None else rails.DEFAULT_WORKER_CAP
+    cap = rails.read_worker_cap(raw_cap)
+    if cap is None:
+        return rails.DEFAULT_WORKER_CAP, None, f"worker_cap {raw_cap!r} is not a whole number"
     scope, error = rails.resolve_cap_scope(chief_settings.get("worker_cap_scope"))
     if scope != "chief":
         return cap, None, error or ""
@@ -464,6 +466,36 @@ def _unconfirmed_dispatch_text(repo: str, number: int, reason: str) -> str:
     )
 
 
+def _dispatch_rail_refusal(args: argparse.Namespace) -> Optional[str]:
+    """Why the rails refuse this dispatch (cap scope, managed marks, repo, cap, yolo, owner check),
+    read from the live Board and settings; None to proceed."""
+    board = launcher._request(args.base_url, "/api/board")
+    columns = board.get("columns") or {}
+    settings = launcher._request(args.base_url, "/api/board/chief/settings")
+    worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})
+    if scope_error:
+        # What the cap counts is unknown: refuse rather than count either way.
+        return f"worker cap scope not confirmed: {scope_error}"
+
+    # A lane can leave its repo's folder, so occupancy needs the repo recorded at dispatch; an
+    # unreadable record cannot be read as "the repo is free".
+    managed_rows, managed_error = chief_managed.read_marks()
+    if managed_rows is None:
+        return f"chief-managed state not confirmed: {managed_error}"
+
+    self_sid = rails.caller_session_id()
+    return rails.refuse_dispatch(
+        args.repo,
+        args.mode,
+        rails.repo_occupancy(columns, exclude_sid=self_sid, managed=managed_rows),
+        rails.alive_worker_count(columns, exclude_sid=self_sid, managed_sids=managed_sids),
+        worker_cap,
+        args.yolo_confirmed,
+        owner_asked=args.owner_asked,
+        chief_lanes=rails.chief_lanes_in_flight(columns, managed_rows, self_sid, state_rows.utc_now()),
+    ) or _owner_check_refusal(args.repo, args.number)
+
+
 def cmd_dispatch(args: argparse.Namespace) -> int:
     brief = None
     if args.brief_file is not None:
@@ -483,31 +515,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             print(f"REFUSED={exc}")
             return 1
 
-    board = launcher._request(args.base_url, "/api/board")
-    columns = board.get("columns") or {}
-    settings = launcher._request(args.base_url, "/api/board/chief/settings")
-    worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})
-    if scope_error:
-        # What the cap counts is unknown: refuse rather than count either way.
-        print(f"REFUSED=worker cap scope not confirmed: {scope_error}")
-        return 1
-
-    # A lane can leave its repo's folder, so occupancy needs the repo recorded at dispatch; an
-    # unreadable record cannot be read as "the repo is free".
-    managed_rows, managed_error = chief_managed.read_marks()
-    if managed_rows is None:
-        print(f"REFUSED=chief-managed state not confirmed: {managed_error}")
-        return 1
-
-    self_sid = rails.caller_session_id()
-    reason = rails.refuse_dispatch(
-        args.repo,
-        args.mode,
-        rails.repo_occupancy(columns, exclude_sid=self_sid, managed=managed_rows),
-        rails.alive_worker_count(columns, exclude_sid=self_sid, managed_sids=managed_sids),
-        worker_cap,
-        args.yolo_confirmed,
-    ) or _owner_check_refusal(args.repo, args.number)
+    reason = _dispatch_rail_refusal(args)
     if reason is not None:
         print(f"REFUSED={reason}")
         return 1

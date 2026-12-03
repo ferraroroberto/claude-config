@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Collection, Dict, List, Mapping, Optional, Tuple
 
@@ -21,12 +22,29 @@ from owner_check import block as owner_block
 # to an absent value.
 DEFAULT_WORKER_CAP = 3
 
+# A fresh spawn takes a while to reach the Board; until then its chief-managed
+# mark is the only record that a lane exists.
+SPAWN_SETTLE = timedelta(seconds=120)
+
 # What the cap counts, from the launcher's `worker_cap_scope` setting: `chief`
 # only the sessions the chief dispatched (so a session Roberto opened himself
 # never takes a lane slot), `all` every live session. An absent value is
 # `chief`; any other value is an unreadable setting, never silently either.
 WORKER_CAP_SCOPES = ("chief", "all")
 DEFAULT_WORKER_CAP_SCOPE = "chief"
+
+
+def read_worker_cap(raw: Any) -> Optional[int]:
+    """The cap from the settings' raw `worker_cap`: the default when absent, None when it is not a
+    whole number, so an unreadable value is never read as 0 (ad-hoc mode)."""
+    if raw is None:
+        return DEFAULT_WORKER_CAP
+    if isinstance(raw, (bool, float)):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def resolve_cap_scope(raw: Any) -> Tuple[Optional[str], Optional[str]]:
@@ -301,6 +319,44 @@ def live_session_ids(columns: Dict[str, Any]) -> List[str]:
     ]
 
 
+def chief_lanes_in_flight(
+    columns: Dict[str, Any],
+    managed: Mapping[str, Any],
+    exclude_sid: Optional[str],
+    now: datetime,
+) -> List[str]:
+    """Chief-dispatched sessions that are live, or marked so recently that the Board may not list
+    them yet. A mark whose stamp cannot be read counts as recent: its age is not established."""
+    listed = {
+        str(card.get("session_id") or "")
+        for bucket in (columns.get("claude_turn"), columns.get("your_turn"), columns.get("other"))
+        for card in bucket or []
+    }
+    live = set(live_session_ids(columns))
+    spawning = {sid for sid, row in managed.items() if sid not in listed and _recently_marked(row, now)}
+    return sorted(((live & set(managed)) | spawning) - {exclude_sid})
+
+
+def _recently_marked(row: Any, now: datetime) -> bool:
+    try:
+        stamp = datetime.fromisoformat(row["dispatched_at"])
+        return now - stamp < SPAWN_SETTLE
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def _cap_zero_refusal(alive_count: int, owner_asked: bool, chief_lanes: Collection[str]) -> Optional[str]:
+    """Worker cap 0 is ad-hoc mode: the one lane it allows is one the owner asked for, while no
+    chief lane is in flight."""
+    if not owner_asked:
+        return (f"at/over worker cap: {alive_count}/0 alive; worker cap 0 is ad-hoc mode: only a lane "
+                "the owner asks for starts, with --owner-asked, one at a time")
+    if chief_lanes:
+        return (f"at/over worker cap: {alive_count}/0 alive; worker cap 0 allows one owner-asked lane at a time, "
+                f"chief lane(s) live or still spawning: {', '.join(chief_lanes)}")
+    return None
+
+
 def refuse_dispatch(
     repo: str,
     mode: str,
@@ -308,6 +364,8 @@ def refuse_dispatch(
     alive_count: int,
     worker_cap: int,
     yolo_confirmed: bool,
+    owner_asked: bool = False,
+    chief_lanes: Collection[str] = (),
 ) -> Optional[str]:
     """The three mechanical refusals. Returns a reason string, or None to
     proceed. Checked in this order: occupied repo, worker cap, unconfirmed
@@ -320,7 +378,11 @@ def refuse_dispatch(
             f"repo already has a live session: {held.get('session_id')} "
             f"({held.get('status')}, agent={held.get('agent')})"
         )
-    if alive_count >= worker_cap:
+    if worker_cap == 0:
+        refusal = _cap_zero_refusal(alive_count, owner_asked, chief_lanes)
+        if refusal is not None:
+            return refusal
+    elif alive_count >= worker_cap:
         return f"at/over worker cap: {alive_count}/{worker_cap} alive"
     if mode == "yolo" and not yolo_confirmed:
         return "yolo mode requires --yolo-confirmed"

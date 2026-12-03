@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from _suite import _CHIEF_SID, _WORKER_SID, _h, _session_card, check, co  # noqa: E402
@@ -58,11 +59,13 @@ check(
 # set exactly as a live session carries it.
 
 _STATE_DIR = Path(tempfile.mkdtemp(prefix="chief_ops_dispatch_scope_"))
+_OLD_STAMP = "2026-01-01T00:00:00Z"  # a mark long past the spawn-settle window
 
 
 def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=None,
                   jobs=None, allow_during_fleet_job=False, start_exc=None, model=None,
-                  catalog=(), effort=None, echo_effort=False, issue_state=None, worker_cap=3, scope=None, managed=None):
+                  catalog=(), effort=None, echo_effort=False, issue_state=None, worker_cap=3, scope=None, managed=None,
+                  owner_asked=False):
     posted = []
     requested = []
     _run_dispatch.start_timeout = None
@@ -105,7 +108,8 @@ def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=No
     marks = _STATE_DIR / "chief-managed.json"
     marks.unlink(missing_ok=True)
     if managed is not None:
-        marks.write_text(managed if isinstance(managed, str) else json.dumps({sid: {} for sid in managed}),
+        marks.write_text(managed if isinstance(managed, str) else json.dumps(
+            managed if isinstance(managed, dict) else {sid: {"dispatched_at": _OLD_STAMP} for sid in managed}),
                          encoding="utf-8")
     prior_env = os.environ.get(co.LAUNCHER_SESSION_ID_ENV_VAR)
     co.launcher._request = _fake_request
@@ -120,7 +124,7 @@ def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=No
         args = argparse.Namespace(
             repo=repo, number=number, mode="start", model=model,
             brief_file=brief_file, yolo_confirmed=False, base_url=co.DEFAULT_BASE_URL,
-            allow_during_fleet_job=allow_during_fleet_job, effort=effort,
+            allow_during_fleet_job=allow_during_fleet_job, effort=effort, owner_asked=owner_asked,
         )
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = co.cmd_dispatch(args)
@@ -191,6 +195,40 @@ check(rc == 1 and posted == [] and "worker cap scope not confirmed: worker_cap_s
 rc, posted = _run_dispatch([_chief_card, _session_card(project="tg", label="telegram:x", session_id="tg-1")],
                            _CHIEF_SID, worker_cap=1, scope="all")
 check(rc == 0 and len(posted) == 1, "cmd_dispatch: neither the chief nor a telegram session counts in scope all")
+
+# Worker cap 0 is ad-hoc mode: only a lane the owner asked for starts, one chief lane at a time.
+rc, posted = _run_dispatch([_chief_card, *_own], _CHIEF_SID, worker_cap=0)
+check(rc == 1 and posted == [] and "REFUSED=at/over worker cap: 0/0 alive; worker cap 0 is ad-hoc mode"
+      in _run_dispatch.last_output and "--owner-asked" in _run_dispatch.last_output,
+      "cmd_dispatch: cap 0 refuses an unmarked dispatch and the reason names cap 0")
+for _scope in ("chief", "all"):
+    rc, posted = _run_dispatch([_chief_card, *_own], _CHIEF_SID, worker_cap=0, scope=_scope, owner_asked=True)
+    check(rc == 0 and len(posted) == 1,
+          f"cmd_dispatch: cap 0 scope {_scope}: an owner-asked lane starts while no chief lane is live")
+    rc, posted = _run_dispatch([_chief_card, *_mine], _CHIEF_SID, worker_cap=0, scope=_scope, managed=["lane-0"],
+                               owner_asked=True)
+    check(rc == 1 and posted == [] and "worker cap 0 allows one owner-asked lane at a time" in _run_dispatch.last_output
+          and "lane-0" in _run_dispatch.last_output,
+          f"cmd_dispatch: cap 0 scope {_scope}: a second owner-asked lane is refused while a chief lane is live")
+# A spawn the Board does not list yet still counts, so two dispatches back to back start one lane.
+_fresh = {"just-spawned": {"dispatched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+rc, posted = _run_dispatch([_chief_card], _CHIEF_SID, worker_cap=0, managed=_fresh, owner_asked=True)
+check(rc == 1 and posted == [] and "just-spawned" in _run_dispatch.last_output,
+      "cmd_dispatch: cap 0: a just-dispatched lane not on the Board yet blocks a second one")
+rc, posted = _run_dispatch([_chief_card], _CHIEF_SID, worker_cap=0, managed=["long-gone"], owner_asked=True)
+check(rc == 0 and len(posted) == 1, "cmd_dispatch: cap 0: an old mark with no live session holds nothing")
+rc, posted = _run_dispatch([_chief_card, _worker_card], _CHIEF_SID, worker_cap=0, owner_asked=True)
+check(rc == 1 and posted == [] and "repo already has a live session" in _run_dispatch.last_output,
+      "cmd_dispatch: --owner-asked lifts the cap-0 refusal only, never the occupied-repo one")
+rc, posted = _run_dispatch([_chief_card, *_lanes], _CHIEF_SID, worker_cap=2, scope="all", owner_asked=True)
+check(rc == 1 and posted == [] and "REFUSED=at/over worker cap: 2/2 alive\n" in _run_dispatch.last_output,
+      "cmd_dispatch: at cap 1 and above --owner-asked changes nothing")
+for _bad_cap in ("many", False):
+    rc, posted = _run_dispatch([_chief_card], _CHIEF_SID, worker_cap=_bad_cap, owner_asked=True)
+    check(rc == 1 and posted == [] and "is not a whole number" in _run_dispatch.last_output,
+          f"cmd_dispatch: worker_cap {_bad_cap!r} is not confirmed, never read as 0")
+check(co.cli.build_parser("x").parse_args(["dispatch", "app-a", "1", "--owner-asked"]).owner_asked is True,
+      "`chief_ops.py dispatch --owner-asked` is wired")
 
 rc, posted = _run_dispatch([_chief_card], _CHIEF_SID,
                            issue_state={"labels": [{"name": "enhancement"}, {"name": "needs-owner"}]})
