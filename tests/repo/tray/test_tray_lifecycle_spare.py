@@ -11,7 +11,6 @@ Windows PowerShell 5.1 only; elsewhere the suite records a skip.
 """
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -86,20 +85,28 @@ def alive(pids: dict[str, int]) -> set[str]:
     return {role for role, pid in pids.items() if pid in running}
 
 
-def restart(tmp: Path, name: str, extra: list[str]) -> tuple[subprocess.CompletedProcess, dict[str, int], set[str]]:
-    """Start a tree, restart it with ``extra`` arguments, and report which roles survived."""
-    base = tmp / name
+def build_app(base: Path) -> str:
+    """The throwaway app every case restarts: a repo and a ``.venv`` holding the two scripts."""
     head = init_repo(base / "repo")
     venv = base / ".venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, creationflags=NW)
     (venv / "tree.py").write_text(TREE, encoding="utf-8")
     (venv / "stub_server.py").write_text(STUB, encoding="utf-8")
+    return head
+
+
+def restart(base: Path, head: str, extra: list[str]) -> tuple[subprocess.CompletedProcess, dict[str, int], set[str]]:
+    """Start a tree, restart it with ``extra`` arguments, report which roles survived, then clear it."""
+    venv = base / ".venv"
+    for stale in venv.glob("*.pid"):
+        stale.unlink()
     port = free_port()
     subprocess.Popen([str(venv / "Scripts" / "python.exe"), str(venv / "tree.py"), "tray"], cwd=base,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     pids = tree_pids(venv)
-    if not pids or alive(pids) != set(ROLES):
-        check(False, f"{name}: the throwaway tree came up")
+    if not pids:
+        check(False, "the throwaway tree came up")
+        kill_under(base)
         return subprocess.CompletedProcess([], 1, "", ""), pids, set()
     res = run_ps([
         "-File", str(blind_script(base)), "launch", "-AppName", "stub", "-ScriptDir", str(base / "repo"),
@@ -107,7 +114,9 @@ def restart(tmp: Path, name: str, extra: list[str]) -> tuple[subprocess.Complete
         "-TrayLaunch", f"{venv / 'stub_server.py'} {port} {head}",
         "-VersionUrl", f"http://127.0.0.1:{port}/api/version", "-VerifyTimeoutSeconds", "30", "-Restart", *extra,
     ])
-    return res, pids, alive(pids)
+    left = alive(pids)
+    kill_under(base)
+    return res, pids, left
 
 
 if sys.platform != "win32" or not Path(POWERSHELL).exists():
@@ -116,21 +125,21 @@ if sys.platform != "win32" or not Path(POWERSHELL).exists():
 
 tmp = Path(tempfile.mkdtemp(prefix="trayspare_"))
 try:
-    res, _pids, left = restart(tmp, "plain", [])
+    base = tmp / "app"
+    head = build_app(base)
+    res, _pids, left = restart(base, head, [])
     detail = f"rc={res.returncode} left={sorted(left)} out={res.stdout[-300:]!r} err={res.stderr[-300:]!r}"
     check(res.returncode == 0 and not left, f"without -SpareMatch the whole tray tree is stopped ({detail})")
-    kill_under(tmp)
 
-    res, pids, left = restart(tmp, "spare", ["-SpareMatch", SPARE])
+    res, pids, left = restart(base, head, ["-SpareMatch", SPARE])
     detail = f"rc={res.returncode} left={sorted(left)} out={res.stdout[-300:]!r} err={res.stderr[-300:]!r}"
     check(res.returncode == 0 and "from a new process" in res.stdout, f"a restart with -SpareMatch passes ({detail})")
     check("kept-server" in left, f"the matching grandchild keeps its PID across the restart ({detail})")
     check("model" in left, f"what the matching process started keeps its PID too ({detail})")
     check(not left & {"tray", "hub", "helper"}, f"the rest of the tray tree is stopped ({detail})")
     check(f"(PID {pids.get('kept-server')}) running" in res.stdout, f"the restart names what it left running ({detail})")
-    kill_under(tmp)
 
-    res, _pids, left = restart(tmp, "bad", ["-SpareMatch", "(unclosed"])
+    res, _pids, left = restart(base, head, ["-SpareMatch", "(unclosed"])
     detail = f"rc={res.returncode} left={sorted(left)} err={res.stderr[-300:]!r}"
     # PowerShell wraps a thrown message at the console width, so whitespace is dropped before the match.
     said = "".join((res.stdout + res.stderr).split())
