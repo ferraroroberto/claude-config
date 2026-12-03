@@ -77,8 +77,8 @@ def retire_after_stop(
     """The `PLAN_LANE=` line for a stop that is confirmed.
 
     The lane whose `session` is `sid` goes. With none, the stopped session's repo lane goes only
-    when the board shows no other live session there; a board that cannot be read leaves the row
-    and says `unknown`.
+    when the board shows no other live session there; a board or session list that cannot be read
+    leaves the row and says `unknown`.
     """
     doc = chief_plan.load(plan_path)
     if not doc["lanes"]:
@@ -90,7 +90,7 @@ def retire_after_stop(
 
     columns = read_columns()
     if columns is None:
-        return "PLAN_LANE=unknown reason=board-unreadable (no lane names this session; repo fallback needs the board)"
+        return "PLAN_LANE=unknown reason=board-unreadable (no lane names this session; repo fallback needs the board's session list)"
     candidates = _stopped_repos(columns, managed, sid)
     lane = next((row for row in doc["lanes"] if row["repo"].lower() in candidates), None)
     if lane is None:

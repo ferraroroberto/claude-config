@@ -47,9 +47,10 @@ BUDGET = 0.3
 SLOW = 1.2
 SID = "a1b2c3d4" * 4
 CARD = {"session_id": SID, "alive": True, "kind": "pty", "project": "fleet-config", "status": "working"}
-ALIVE = {"columns": {"claude_turn": [CARD]}}
-GONE = {"columns": {"claude_turn": [dict(CARD, alive=False)]}}
-EMPTY = {"columns": {}}
+READ = {"available": True}
+ALIVE = {"columns": {"claude_turn": [CARD]}, "live_sessions": READ}
+GONE = {"columns": {"claude_turn": [dict(CARD, alive=False)]}, "live_sessions": READ}
+EMPTY = {"columns": {}, "live_sessions": READ}
 
 
 class Launcher:

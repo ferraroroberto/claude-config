@@ -88,7 +88,7 @@ def reap(inbox: Path, sid: str = SID) -> None:
 def cli(*argv: str, columns=None, post_exc=None) -> "tuple[int, str]":
     def request(_base, path, method="GET", body=None, timeout=10.0):
         if path == "/api/board":
-            return {"columns": columns if columns is not None else {}}
+            return {"columns": columns if columns is not None else {}, "live_sessions": {"available": True}}
         if path.endswith("/stop") and post_exc is not None:
             raise post_exc
         return {}
