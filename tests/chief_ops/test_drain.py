@@ -180,6 +180,7 @@ class FakeLauncher:
         self.start_exc = start_exc
         self.cap = cap
         self.posted = []
+        self.unread = False
 
     def request(self, base_url, path, method="GET", body=None, timeout=10.0):
         if path == "/api/board/chief/settings":
@@ -191,8 +192,12 @@ class FakeLauncher:
             self.board_reads += 1
             if self.board_reads == 2:
                 self.cards.extend(self.late_cards)
+            if self.unread:
+                # The launcher still answers when it cannot read the session-host: empty columns.
+                return {"columns": {"claude_turn": [], "your_turn": []}, "stale": False,
+                        "live_sessions": {"available": False, "error": "session-host unreachable"}}
             return {"columns": {"claude_turn": list(self.cards), "your_turn": []},
-                    "live_sessions": {"available": True}}
+                    "live_sessions": {"available": True}, "stale": False}
         if path == "/api/jobs":
             return {"jobs": []}
         if path == "/api/board/issues/start":
@@ -750,6 +755,43 @@ rc, out, _plan_path, _ = _run(_BoardDown({"auto_drain": True}), [], plan=plan)
 check(rc == 1 and "PLAN_LANE_STALE=unknown reason=board-unreadable" in out and "DRAIN=unknown" in out
       and "PLAN_LANE_STALE=app" not in out,
       f"drain: an unreadable board is unknown, never a clean lane list (got {out!r})")
+
+# An unread session list is not an empty fleet: no view prints a slot count or calls a lane stale.
+_UNREAD = "unknown reason=sessions-unread (session-host unreachable)"
+
+
+def _unread_fake(**kwargs):
+    fake = FakeLauncher({"auto_drain": True}, **kwargs)
+    fake.unread = True
+    return fake
+
+
+rc, lines, _ = _slots(_unread_fake())
+check(lines == [f"SLOTS_IDLE={_UNREAD}"], f"slots-idle: an unread session list is unknown (got {lines})")
+rc, lines, _ = _slots(_unread_fake(), plan=_ask_plan("slots-idle"))
+check(lines == [f"SLOTS_IDLE={_UNREAD}", "SLOTS_COVERED=slots-idle"],
+      f"slots-idle: an open ask covers an unknown count too (got {lines})")
+
+_reset()
+fake = _unread_fake()
+rc, out, plan_path, _ = _run(fake, _four, plan=plan)
+check(rc == 1 and not fake.posted and "DRAIN=unknown reason=sessions-unread" in out
+      and _idle_lines(out) == [f"SLOTS_IDLE={_UNREAD}"],
+      f"drain: an unread session list starts nothing and counts no slot (got {out!r})")
+check("PLAN_LANE_STALE=unknown reason=sessions-unread" in out and "PLAN_LANE_STALE=app" not in out,
+      f"drain: an unread session list never calls a lane stale (got {out!r})")
+check(_last.exists() and json.loads(_last.read_text(encoding="utf-8"))["line"] == f"SLOTS_IDLE={_UNREAD}",
+      "drain: the Stop hook's recorded line is the unknown one")
+
+_reset()
+rc, out, _plan_path, _ = _run(_unread_fake(), _four, dry_run=True)
+check("dispatched=unknown free_slots=unknown" in out and "DRAIN_WOULD_DISPATCH" not in out and not _last.exists(),
+      f"drain --dry-run: an unread session list previews nothing and records nothing (got {out!r})")
+
+_reset()
+rc, out, _plan_path, _ = _run(_unread_fake(cap=0), [], plan=plan)
+check("PLAN_LANE_STALE=unknown reason=sessions-unread" in out and "PLAN_LANE_STALE=app" not in out
+      and "DRAIN=cap-zero" in out, f"drain at cap 0: an unread list never calls a lane stale (got {out!r})")
 
 # A drained lane's brief is built from the standard dispatch brief, never a second copy (fleet-config#2266).
 _standard = brief_rules.DISPATCH_BRIEF.read_text(encoding="utf-8")

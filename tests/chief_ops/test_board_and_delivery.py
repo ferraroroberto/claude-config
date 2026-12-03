@@ -144,9 +144,10 @@ _board_1796 = {
 }
 
 
-def _run_sessions(caller_sid):
+def _sessions_output(caller_sid, live_sessions, as_json):
+    """`(rc, stdout)` of `sessions` against a board whose session list reads as `live_sessions`."""
     def _fake_request(base_url, path, method="GET", body=None, timeout=10.0):
-        return {"columns": _board_1796}
+        return {"columns": _board_1796 if live_sessions["available"] else {}, "live_sessions": live_sessions}
 
     prior_req, prior_env = co.launcher._request, os.environ.get("APP_LAUNCHER_SESSION_ID")
     co.launcher._request = _fake_request
@@ -157,14 +158,29 @@ def _run_sessions(caller_sid):
     try:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            commands.cmd_sessions(argparse.Namespace(json=True, base_url=co.DEFAULT_BASE_URL))
-        return json.loads(buf.getvalue().split("\n(excluding")[0])
+            rc = commands.cmd_sessions(argparse.Namespace(json=as_json, base_url=co.DEFAULT_BASE_URL))
+        return rc, buf.getvalue()
     finally:
         co.launcher._request = prior_req
         if prior_env is None:
             os.environ.pop("APP_LAUNCHER_SESSION_ID", None)
         else:
             os.environ["APP_LAUNCHER_SESSION_ID"] = prior_env
+
+
+def _run_sessions(caller_sid):
+    out = _sessions_output(caller_sid, {"available": True}, True)[1]
+    return json.loads(out.split("\n(excluding")[0])
+
+
+# An unread session list arrives as empty columns: it is unknown, never "no repo occupied".
+_UNREAD_LIST = {"available": False, "error": "session-host unreachable"}
+_rc, _out = _sessions_output(None, _UNREAD_LIST, False)
+check(_rc == 1 and _out == "OCCUPANCY=unknown reason=session-host unreachable\n",
+      f"sessions: an unread session list prints unknown with its reason (got {_out!r})")
+_rc, _out = _sessions_output(None, _UNREAD_LIST, True)
+check(_rc == 1 and json.loads(_out) == {"occupancy": "unknown", "reason": "session-host unreachable"},
+      f"sessions --json: an unread session list is unknown, never an empty map (got {_out!r})")
 
 
 for _who, _sid in (("a worker lane", _WORKER_SID), ("the chief", _CHIEF_SID)):

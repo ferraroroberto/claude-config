@@ -357,6 +357,23 @@ def _cap_zero_refusal(alive_count: int, owner_asked: bool, chief_lanes: Collecti
     return None
 
 
+def stale_board_refusal(board: Dict[str, Any]) -> Optional[str]:
+    """Why the Board answer cannot vouch for a lane just started, else None.
+
+    Past its read deadline the launcher serves its last good board, marked `stale: true`. A lane
+    started since that copy was built is not in it, so no age is allowed; an answer that does not
+    say it is fresh is not taken as fresh.
+    """
+    if board.get("stale") is False:
+        return None
+    if board.get("stale") is not True:
+        return "sessions stale not ruled out: the Board answer does not say it is a fresh read, retry"
+    age = board.get("age_seconds")
+    copy = f"{age:g}s old" if isinstance(age, (int, float)) else "of unknown age"
+    return (f"sessions stale: the Board answered with a copy {copy}, which can miss a lane just "
+            "started; no age is allowed, retry in a few seconds")
+
+
 def refuse_dispatch(
     repo: str,
     mode: str,

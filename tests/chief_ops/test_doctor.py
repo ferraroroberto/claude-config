@@ -146,6 +146,10 @@ check(verbs["verb.owner-checks"].status == doctor.UNKNOWN, "owner-checks with un
 check(verbs["verb.slots-idle"].status == doctor.FAIL, "a verb without its expected line fails")
 check(verbs["verb.inbox-count"].status == doctor.UNKNOWN, "an unreachable launcher is unknown, never pass")
 
+unread = dict(OUTPUTS, sessions='{"occupancy": "unknown", "reason": "session-host unreachable"}')
+verbs = _by_name(doctor.Doctor(CHECKOUT, home, runner=fake_runner(unread)).check_verbs())
+check(verbs["verb.sessions"].status == doctor.UNKNOWN, "sessions with an unread list is unknown, never pass")
+
 # ---- mailbox, doorbell, waiters ------------------------------------------------------------
 
 inbox = mailbox.chief_inbox_dir()

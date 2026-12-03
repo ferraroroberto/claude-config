@@ -42,7 +42,9 @@ Subcommands
       Repo occupancy — the "is this repo already busy" question asked
       before every dispatch. The caller's own session card is excluded (and
       named, on the human-readable path) so this answers the same question
-      `dispatch` asks — see `dispatch` below.
+      `dispatch` asks — see `dispatch` below. A session list the Board could
+      not read prints `OCCUPANCY=unknown reason=...` and exits 1, never an
+      empty repo list.
 
   inbox [--count [--older-than SECS]] [--stale-after SECS]
       Mailbox v2 reader (contract: docs/chief-mailbox.md).
@@ -148,7 +150,10 @@ Subcommands
            [--base-url URL]
       Refuses (exit 1, no POST) on an occupied repo, an at/over-cap
       worker count, a session list the Board could not read
-      (`REFUSED=sessions not read`), `yolo` without
+      (`REFUSED=sessions not read`), a Board answer that is a stale copy of
+      any age (`REFUSED=sessions stale`), a second `--owner-asked` start at
+      worker cap 0 while the first is not on the Board yet (a 120 s hold,
+      `chief/owner_hold.py`), `yolo` without
       `--yolo-confirmed`, a `--brief-file`
       that is missing, unreadable or empty, or an issue labelled
       `needs-owner` (`docs/owner-check.md`; an unreadable issue only prints
@@ -313,10 +318,9 @@ from typing import List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chief_managed  # noqa: E402
-from chief import cli, commands, compact, digest, launcher, mailbox, rails  # noqa: E402
+from chief import cli, commands, compact, digest, dispatch, launcher, mailbox, rails  # noqa: E402
 from chief.commands import (  # noqa: E402
     cmd_board,
-    cmd_dispatch,
     cmd_exchange,
     cmd_say,
     cmd_stop,
@@ -328,6 +332,7 @@ from chief.compact import (  # noqa: E402
     self_compact_refusal,
 )
 from chief.digest import _fmt_age, format_board_digest  # noqa: E402
+from chief.dispatch import cmd_dispatch  # noqa: E402
 from chief.launcher import (  # noqa: E402
     DEFAULT_BASE_URL,
     _request,
@@ -372,7 +377,7 @@ from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 ensure_utf8_stdio()
 
 __all__ = [
-    "chief_managed", "cli", "commands", "compact", "digest", "launcher", "mailbox", "rails",
+    "chief_managed", "cli", "commands", "compact", "digest", "dispatch", "launcher", "mailbox", "rails",
     "cmd_board", "cmd_dispatch", "cmd_exchange", "cmd_say", "cmd_stop", "cmd_verify",
     "format_context_line", "resolve_compact_threshold", "self_compact_refusal",
     "_fmt_age", "format_board_digest",

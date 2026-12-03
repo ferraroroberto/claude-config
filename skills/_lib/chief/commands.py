@@ -1,6 +1,6 @@
 """The `chief_ops.py` subcommand handlers: one `cmd_*` per subcommand.
 
-Each handler fetches its facts through `launcher`, decides with the pure
+`dispatch` has its own module (`chief.dispatch`). Each handler fetches its facts through `launcher`, decides with the pure
 modules (`rails`, `digest`, `mailbox`, `compact`, and `steer_delivery` for
 `say --verify`) and prints the command's stdout contract. Sibling modules are
 reached by module attribute, so a test that replaces `launcher._request` or
@@ -15,10 +15,9 @@ import subprocess
 import sys
 import time
 import urllib.error
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import active_issue
 import chief_managed
@@ -61,7 +60,6 @@ from . import (
     say_recovery,
     stop_mark,
 )
-from .models import CODEX_FAMILIES, DISPATCH_MODEL_ALIASES
 
 DEFAULT_TAIL = 2000
 
@@ -71,67 +69,6 @@ DEFAULT_VERIFY_TIMEOUT = 20.0
 # seconds, so 60 s covers its own retries and keeps an escalation from hanging the
 # chief's turn when the network is down.
 ESCALATE_TIMEOUT_S = 60.0
-
-# `POST /api/board/issues/start` spawns the PTY before answering: 12.5/15.8/22.5/
-# 41.2 s under load. A client that gives up at the 10 s
-# default leaves the server spawning anyway, and a blind retry then double-spawns.
-DISPATCH_TIMEOUT = 120.0
-
-# Retired names, refused rather than guessed at: the Board reads an unprefixed
-# value as a Claude tier and would 400 with an opaque `unknown model`.
-RETIRED_DISPATCH_MODELS = {"gpt5.6": "luna"}
-
-
-def resolve_dispatch_model(model: str, catalog: Optional[List[dict]], catalog_error: str = "") -> str:
-    """The launcher-qualified model for a chief `--model` value, or ValueError
-    naming why it can't be sent. `catalog` is only consulted for a Codex
-    family; every other value is posted as typed."""
-    key = model.lower()
-    if key in RETIRED_DISPATCH_MODELS:
-        raise ValueError(
-            f"--model {model} is retired (the name goes stale with every release); "
-            f"use --model {RETIRED_DISPATCH_MODELS[key]}"
-        )
-    if key in DISPATCH_MODEL_ALIASES:
-        return DISPATCH_MODEL_ALIASES[key]
-    if key not in CODEX_FAMILIES:
-        return model
-    if catalog is None:
-        raise ValueError(f"--model {model} not resolved: launcher Codex catalog unreadable ({catalog_error})")
-    offered = [entry for entry in catalog if entry.get("available")]
-    for entry in offered:
-        if str(entry.get("label", "")).lower() == key and entry.get("value"):
-            return f"codex:{entry['value']}"
-    names = ", ".join(str(e.get("label")) for e in offered) or "none"
-    raise ValueError(f"--model {model} matches no available Codex model in the launcher catalog (offered: {names})")
-
-
-def effort_outcome(requested: Optional[str], result: dict) -> Optional[str]:
-    """The `EFFORT=` line for a dispatch that asked for one, else None.
-    Applied only when the launcher's response echoes the same effort: a
-    launcher that ignores the field still spawns the lane at its persisted
-    per-model effort, so silence is reported as not confirmed, never as applied."""
-    if not requested:
-        return None
-    echoed = result.get("effort")
-    if echoed == requested:
-        return f"EFFORT={requested} applied=yes"
-    reason = "launcher did not echo effort" if echoed is None else f"launcher reported {echoed}"
-    return f"EFFORT={requested} applied=not-confirmed reason={reason}"
-
-
-def load_dispatch_brief(path: str) -> str:
-    """A `--brief-file`'s text, or ValueError naming why it can't be one.
-    Checked before any board read, so a bad brief never spawns a lane that
-    would then start on the bare issue alone."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ValueError(f"brief file unreadable: {path} ({exc.strerror or exc})") from exc
-    if not text.strip():
-        raise ValueError(f"brief file is empty: {path}")
-    return text
-
 
 def read_brief(file_arg: Optional[str]) -> str:
     """`--file`'s content, or stdin when omitted. `say` never accepts prose
@@ -352,6 +289,12 @@ def cmd_lane_compact(args: argparse.Namespace) -> int:
 
 def cmd_sessions(args: argparse.Namespace) -> int:
     board = launcher._request(args.base_url, "/api/board")
+    unread = digest.source_unavailable(board, "live_sessions")
+    if unread is not None:
+        # An unread session list arrives as no live cards, which would print as no repo occupied.
+        print(json.dumps({"occupancy": "unknown", "reason": unread}, indent=2) if args.json
+              else f"OCCUPANCY=unknown reason={unread}")
+        return 1
     self_sid = rails.caller_session_id()
     columns = board.get("columns") or {}
     chief_sid = rails.find_chief_session(columns)
@@ -415,160 +358,6 @@ def cmd_owner_checks(args: argparse.Namespace) -> int:
         print(f"UNKNOWN={miss['repo']} reason={miss['reason']}")
     print(f"OWNER_ITEMS={len(result['items'])} UNKNOWN={len(result['unknown'])}")
     return 1 if result["unknown"] else 0
-
-
-def _owner_check_refusal(repo: str, number: int) -> Optional[str]:
-    """Refuse a `needs-owner` issue; an unreadable one only prints its warning."""
-    refusal, warning = rails.owner_check_refusal(repo, number, launcher.fetch_issue_state(repo, number))
-    if warning is not None:
-        print(f"WARNING={warning}")
-    return refusal
-
-
-def _chief_managed_sids() -> Tuple[Optional[Set[str]], str]:
-    """`(sids, error)` from the chief-managed marks, with `chief_managed.read_marks`' error semantics."""
-    rows, error = chief_managed.read_marks()
-    return (None if rows is None else set(rows)), error
-
-
-def _worker_cap_inputs(chief_settings: Dict[str, Any]) -> Tuple[int, Optional[Set[str]], str]:
-    """`(cap, managed_sids, scope_error)` from the launcher's chief settings: the cap, the session
-    ids the cap counts (`None` counts every live session), and why the scope is unconfirmed."""
-    raw_cap = chief_settings.get("worker_cap")
-    cap = rails.read_worker_cap(raw_cap)
-    if cap is None:
-        return rails.DEFAULT_WORKER_CAP, None, f"worker_cap {raw_cap!r} is not a whole number"
-    scope, error = rails.resolve_cap_scope(chief_settings.get("worker_cap_scope"))
-    if scope != "chief":
-        return cap, None, error or ""
-    managed_sids, error = _chief_managed_sids()
-    return cap, managed_sids, error
-
-
-def _unconfirmed_dispatch_reason(exc: Exception) -> Optional[str]:
-    """Why a failed start POST left the spawn unconfirmed (`timeout`, `http-5xx`), or `None` when
-    nothing spawned: a refused/unreachable connection or a 4xx the launcher rejected."""
-    if isinstance(exc, urllib.error.HTTPError):
-        # A 5xx does not prove nothing spawned: the launcher can answer 503 and still spawn the lane.
-        return f"http-{exc.code}" if exc.code >= 500 else None
-    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-    return "timeout" if isinstance(reason, TimeoutError) else None
-
-
-def _unconfirmed_dispatch_text(repo: str, number: int, reason: str) -> str:
-    return (
-        f"DISPATCH=unconfirmed reason={reason} repo={repo} issue={number}\n"
-        f"The launcher may still be spawning this lane, even after an error: the lane can "
-        f"surface after a `sessions` read shows nothing. Poll `chief_ops.py sessions` "
-        f"for up to a minute and do NOT dispatch again until it shows no {repo} "
-        f"session; a retry before then double-spawns. A lane that appears was not marked "
-        f"by this call: `chief_managed.py mark <sid> {repo} {number}`."
-    )
-
-
-def _dispatch_rail_refusal(args: argparse.Namespace) -> Optional[str]:
-    """Why the rails refuse this dispatch (sessions unread, cap scope, managed marks, repo, cap, yolo,
-    owner check), read from the live Board and settings; None to proceed."""
-    board = launcher._request(args.base_url, "/api/board")
-    unread = digest.source_unavailable(board, "live_sessions")
-    if unread is not None:
-        # An unread session list arrives as no live cards, which would count as 0 lanes and a free repo.
-        return f"sessions not read: {unread}; live lanes and repo occupancy are unknown, retry"
-    columns = board.get("columns") or {}
-    settings = launcher._request(args.base_url, "/api/board/chief/settings")
-    worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})
-    if scope_error:
-        # What the cap counts is unknown: refuse rather than count either way.
-        return f"worker cap scope not confirmed: {scope_error}"
-
-    # A lane can leave its repo's folder, so occupancy needs the repo recorded at dispatch; an
-    # unreadable record cannot be read as "the repo is free".
-    managed_rows, managed_error = chief_managed.read_marks()
-    if managed_rows is None:
-        return f"chief-managed state not confirmed: {managed_error}"
-
-    self_sid = rails.caller_session_id()
-    return rails.refuse_dispatch(
-        args.repo,
-        args.mode,
-        rails.repo_occupancy(columns, exclude_sid=self_sid, managed=managed_rows),
-        rails.alive_worker_count(columns, exclude_sid=self_sid, managed_sids=managed_sids),
-        worker_cap,
-        args.yolo_confirmed,
-        owner_asked=args.owner_asked,
-        chief_lanes=rails.chief_lanes_in_flight(columns, managed_rows, self_sid, state_rows.utc_now()),
-    ) or _owner_check_refusal(args.repo, args.number)
-
-
-def cmd_dispatch(args: argparse.Namespace) -> int:
-    brief = None
-    if args.brief_file is not None:
-        try:
-            brief = load_dispatch_brief(args.brief_file)
-        except ValueError as exc:
-            print(f"REFUSED={exc}")
-            return 1
-
-    model = None
-    if args.model:
-        catalog, catalog_error = (launcher.fetch_codex_catalog(args.base_url)
-                                  if args.model.lower() in CODEX_FAMILIES else (None, ""))
-        try:
-            model = resolve_dispatch_model(args.model, catalog, catalog_error)
-        except ValueError as exc:
-            print(f"REFUSED={exc}")
-            return 1
-
-    reason = _dispatch_rail_refusal(args)
-    if reason is not None:
-        print(f"REFUSED={reason}")
-        return 1
-
-    running, jobs_error = launcher.fetch_running_fleet_jobs(args.base_url)
-    reason = rails.fleet_job_refusal(running, jobs_error, rails.is_fleet_wide_brief(brief),
-                                     args.allow_during_fleet_job)
-    if reason is not None:
-        print(f"REFUSED={reason}")
-        return 1
-    if running is None:
-        print(f"WARNING=fleet-jobs-unknown reason={jobs_error}")
-    for job_id in running or []:
-        print(f"WARNING=fleet-job-running job={job_id}")
-
-    body = {"repo": args.repo, "number": args.number, "mode": args.mode}
-    if model:
-        body["model"] = model
-    if brief is not None:
-        body["brief"] = brief
-    if args.effort:
-        body["effort"] = args.effort
-    try:
-        result = launcher._request(args.base_url, "/api/board/issues/start", method="POST", body=body,
-                                   timeout=DISPATCH_TIMEOUT)
-    except (TimeoutError, urllib.error.URLError) as exc:
-        unconfirmed = _unconfirmed_dispatch_reason(exc)
-        if unconfirmed is None:
-            raise  # refused/unreachable/4xx: nothing was spawned, a plain failure
-        # The server may still be spawning -- never a refusal, never a blind retry.
-        print(_unconfirmed_dispatch_text(args.repo, args.number, unconfirmed))
-        return 1
-    sid = (result.get("session") or {}).get("session_id")
-    # One handle per dispatch, carried by every mailbox event the worker
-    # writes, so a re-dispatch of the same issue is told apart.
-    dispatch_id = uuid.uuid4().hex
-    if sid:
-        try:
-            chief_managed.mark(str(sid), args.repo, args.number, dispatch_id=dispatch_id)
-        except OSError:
-            pass  # best-effort -- a marking failure must never undo a real dispatch
-    print(f"DISPATCHED session={sid} repo={args.repo} issue={args.number}")
-    print(f"DISPATCH_ID={dispatch_id}")
-    if result.get("launched"):
-        print(f"LAUNCHED={result['launched']}")
-    effort_line = effort_outcome(args.effort, result)
-    if effort_line:
-        print(effort_line)
-    return 0
 
 
 def cmd_chief_sid(args: argparse.Namespace) -> int:

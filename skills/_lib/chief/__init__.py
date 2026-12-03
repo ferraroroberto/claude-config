@@ -2,7 +2,7 @@
 
 `launcher` is the only module that talks to the app-launcher webapp or `gh`;
 `rails`, `digest`, `mailbox` and `compact` decide and format without I/O beyond
-the mailbox directory; `commands` wires one handler per subcommand and `cli`
-builds the argv. `chief_ops.py` stays the entry point and re-exports the names
+the mailbox directory; `commands` wires one handler per subcommand (`dispatch`,
+the one that starts a lane, has its own module) and `cli` builds the argv. `chief_ops.py` stays the entry point and re-exports the names
 its callers import.
 """

@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,12 +62,14 @@ check(
 _STATE_DIR = Path(tempfile.mkdtemp(prefix="chief_ops_dispatch_scope_"))
 _OLD_STAMP = "2026-01-01T00:00:00Z"  # a mark long past the spawn-settle window
 _SESSIONS_READ = {"available": True, "error": None}
+_FRESH = {"stale": False, "age_seconds": 0.0}
+_HOLD = _STATE_DIR / "chief-owner-asked.json"
 
 
 def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=None,
                   jobs=None, allow_during_fleet_job=False, start_exc=None, model=None,
                   catalog=(), effort=None, echo_effort=False, issue_state=None, worker_cap=3, scope=None, managed=None,
-                  owner_asked=False, live_sessions=_SESSIONS_READ):
+                  owner_asked=False, live_sessions=_SESSIONS_READ, freshness=_FRESH, keep_hold=False):
     posted = []
     requested = []
     _run_dispatch.start_timeout = None
@@ -82,7 +85,7 @@ def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=No
                 raise catalog
             return {"model_catalog": {"codex": catalog}}
         if path == "/api/board":
-            board_payload = {"columns": {"claude_turn": cards, "your_turn": []}}
+            board_payload = {"columns": {"claude_turn": cards, "your_turn": []}, **freshness}
             if live_sessions is not None:
                 board_payload["live_sessions"] = live_sessions
             return board_payload
@@ -111,6 +114,8 @@ def _run_dispatch(cards, env_sid, repo="fleet-config", number=838, brief_file=No
     os.environ["CLAUDE_HOOKS_STATE_DIR"] = str(_STATE_DIR)  # the chief-managed marks, never the live ones
     marks = _STATE_DIR / "chief-managed.json"
     marks.unlink(missing_ok=True)
+    if not keep_hold:
+        _HOLD.unlink(missing_ok=True)
     if managed is not None:
         marks.write_text(managed if isinstance(managed, str) else json.dumps(
             managed if isinstance(managed, dict) else {sid: {"dispatched_at": _OLD_STAMP} for sid in managed}),
@@ -329,7 +334,7 @@ rc, posted = _run_dispatch([_chief_card], _CHIEF_SID, model="opus", effort="medi
 check(rc == 0 and "EFFORT=medium applied=yes" in _run_dispatch.last_output,
       "cmd_dispatch: an effort the launcher echoes is reported applied")
 
-check(co.commands.effort_outcome("high", {"effort": "medium"})
+check(co.dispatch.effort_outcome("high", {"effort": "medium"})
       == "EFFORT=high applied=not-confirmed reason=launcher reported medium",
       "effort_outcome: a different echoed effort is a mismatch, not applied")
 
@@ -401,6 +406,71 @@ for _label, _section in (("no live_sessions section", None), ("a section without
           f"cmd_dispatch: a Board payload with {_label} is not confirmed, never an empty fleet")
 
 
+# ---- a stale Board copy can miss a lane just started -------------------------
+#
+# Past its read deadline the launcher answers with the last good board, marked
+# `stale: true` with its age. No age is allowed, at any cap.
+
+for _cap, _asked in ((0, True), (1, False), (3, False)):
+    rc, posted = _run_dispatch([], _CHIEF_SID, worker_cap=_cap, owner_asked=_asked,
+                               freshness={"stale": True, "age_seconds": 4.2})
+    _out = _run_dispatch.last_output
+    check(rc == 1 and posted == [] and "REFUSED=sessions stale: " in _out and "4.2s old" in _out
+          and "retry" in _out and "sessions not read" not in _out,
+          f"cmd_dispatch: cap {_cap} with a stale Board copy refuses with its own reason and age")
+rc, posted = _run_dispatch([], _CHIEF_SID, freshness={})
+check(rc == 1 and posted == [] and "REFUSED=sessions stale not ruled out" in _run_dispatch.last_output,
+      "cmd_dispatch: a Board answer that does not say it is fresh is not confirmed")
+
+
+# ---- cap 0: back-to-back owner-asked lanes ------------------------------------
+#
+# A lane just started, or whose start went unconfirmed, may not be on the Board
+# nor in the chief-managed marks (the stubbed `mark` writes none), so the start
+# itself holds the one cap-0 slot.
+
+def _asked_lane(cards=(), repo="app-a", keep_hold=True, **kwargs):
+    return _run_dispatch(list(cards), _CHIEF_SID, repo=repo, worker_cap=0, owner_asked=True,
+                         keep_hold=keep_hold, **kwargs)
+
+
+def _held(label, expect=True, **kwargs):
+    rc, posted = _asked_lane(repo="app-b", **kwargs)
+    refused = (rc == 1 and posted == []
+               and "REFUSED=worker cap 0 allows one owner-asked lane at a time" in _run_dispatch.last_output)
+    check(refused if expect else (rc == 0 and len(posted) == 1), label)
+
+
+_asked_lane(keep_hold=False)
+_held("cap 0: a second owner-asked lane is refused while the Board does not list the first")
+_asked_lane(keep_hold=False, start_exc=TimeoutError("timed out"))
+_held("cap 0: an unconfirmed first start still holds the one slot")
+_asked_lane(keep_hold=False)
+_listed = _session_card(project="elsewhere", session_id="spawned-1")
+_held("cap 0: once the Board lists the lane the hold is over and the live-lane rails answer", expect=False,
+      cards=[_listed])
+_asked_lane(keep_hold=False)
+_stamp = _STATE_DIR / "chief-inbox" / ".stopped-spawned-1.stamp"
+_stamp.parent.mkdir(parents=True, exist_ok=True)
+_stamp.write_text("", encoding="utf-8")
+_held("cap 0: a lane the chief stopped holds nothing", expect=False)
+_stamp.unlink()
+try:
+    _asked_lane(keep_hold=False,
+                start_exc=co.urllib.error.HTTPError(co.DEFAULT_BASE_URL, 409, "Rejected", None, None))
+except co.urllib.error.HTTPError:
+    pass
+_held("cap 0: a start the launcher rejected releases the hold", expect=False)
+_HOLD.write_text(json.dumps({"at": time.time() - 600, "ref": "app-a#838", "sid": None}), encoding="utf-8")
+_held("cap 0: an old hold has run out", expect=False)
+_HOLD.write_text("{not json", encoding="utf-8")
+rc, posted = _asked_lane(repo="app-b")
+check(rc == 1 and posted == [] and "live chief lanes not confirmed" in _run_dispatch.last_output,
+      "cap 0: an unreadable hold is not confirmed, never no hold")
+_run_dispatch([], _CHIEF_SID, repo="app-a", worker_cap=3)
+check(not _HOLD.exists(), "at cap 1 and above no owner-asked hold is taken")
+
+
 # ---- cmd_dispatch timeout: an unconfirmed spawn is not a failure (#1329) ----
 #
 # The launcher spawns the lane even after a slow client gives up (22 s and 41 s
@@ -409,8 +479,8 @@ for _label, _section in (("no live_sessions section", None), ("a section without
 # gets its own long timeout, like JOBS_TIMEOUT, well above the observed 41 s.
 
 _run_dispatch([_chief_card], _CHIEF_SID, repo="photo-ocr")
-check(getattr(co.commands, "DISPATCH_TIMEOUT", 0) >= 90.0
-      and _run_dispatch.start_timeout == getattr(co.commands, "DISPATCH_TIMEOUT", None),
+check(getattr(co.dispatch, "DISPATCH_TIMEOUT", 0) >= 90.0
+      and _run_dispatch.start_timeout == getattr(co.dispatch, "DISPATCH_TIMEOUT", None),
       "cmd_dispatch: the start POST uses DISPATCH_TIMEOUT (>= 90 s), not the 10 s default (#1329)")
 
 for _label, _exc in (

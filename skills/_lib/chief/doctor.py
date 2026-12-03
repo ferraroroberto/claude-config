@@ -257,6 +257,12 @@ class Doctor:
                 return FAIL, "not JSON"
             return PASS, "json"
 
+        def occupancy(out: str) -> Tuple[str, str]:
+            status, line = is_json(out)
+            if status == PASS and json.loads(out).get("occupancy") == "unknown":
+                return UNKNOWN, "occupancy unknown"
+            return status, line
+
         def owner_items(out: str) -> Tuple[str, str]:
             line = next((ln for ln in out.splitlines() if ln.startswith("OWNER_ITEMS=")), "")
             if not line:
@@ -268,7 +274,7 @@ class Doctor:
             ("wake", ["wake"], key("WAKE=", "doorbell=unknown")),
             ("inbox-count", ["inbox", "--count"], key("PENDING=")),
             ("board", ["board", "--json"], is_json),
-            ("sessions", ["sessions", "--json"], is_json),
+            ("sessions", ["sessions", "--json"], occupancy),
             ("chief-sid", ["chief-sid"], key("CHIEF_SID=")),
             ("plan-show", ["plan", "show"], is_json),
             ("slots-idle", ["slots-idle"], key("SLOTS_IDLE=")),
