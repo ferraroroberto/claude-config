@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO / "tests" / "_lib"))
 from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 from cross_repo_checks import check_cross_repo  # noqa: E402
+from lane_step_checks import check_lane_steps  # noqa: E402
 from new_view_checks import check_new_view  # noqa: E402
 from note_kind_checks import check_note_kind  # noqa: E402
 
@@ -848,6 +849,7 @@ check_both_labels(check, run, FakeGh, issue)
 check_cross_repo(check, run, FakeGh, issue, STEP)
 check_new_view(check, run, FakeGh, issue)
 check_note_kind(check, run, FakeGh, issue, STEP)
+check_lane_steps(check, run, FakeGh, issue, STEP)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]

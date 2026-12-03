@@ -7,8 +7,9 @@ reasons; an explicit `none` in the issue cannot suppress one, so a drafting slip
 never hides real owner work.
 
 Self-verification comes first. Whatever the lane proved in its own session needs
-nobody. What it could not prove needs the owner only through a named criterion and
-one owner-only class (`OWNER_CLASSES`); a generic "could not verify" is no reason.
+nobody. Editing its repo's machine-local config and checking a screen are the
+lane's own steps, so neither is ever a gap. What it could not prove needs the owner
+only through a named criterion and one owner-only class (`OWNER_CLASSES`); a generic "could not verify" is no reason.
 A live-only title word asks him only while no in-session proof exists, and a
 live-input path in the diff always does. A new page or view is browser-provable, so
 it is never his: `unproven_surface` names one no visual proof covered, for the
@@ -94,6 +95,22 @@ _DESKTOP_SESSION_ITEMS = re.compile(
 )
 _SECOND_MACHINE_ITEMS = re.compile(
     r"\b(?:second|another|other|clean|fresh|separate) (?:computer|machine|pc|laptop)\b", re.IGNORECASE)
+_THIRD_PARTY = r"google|microsoft|apple|github|telegram|twitter|linkedin|notion|slack|stripe|cloudflare"
+# A third party's account, or the sign-in to one, named in a gap criterion.
+_OUTSIDE_ACCOUNT = re.compile(
+    rf"\b(?:{_THIRD_PARTY}|instagram|facebook|youtube|whatsapp|gmail|outlook|anthropic|openai|paypal|tesla|"
+    r"third[- ]party accounts?|sign[- ]?ups?|oauth|subscriptions?|(?:sign|log)[- ]?in with|passkeys?|2fa|"
+    r"two[- ]factor)\b",
+    re.IGNORECASE,
+)
+# What `owner-account` must name: that account, a real side effect outside the
+# machine, or a grant only he can give (his real password, an administrator consent).
+_OWNER_ACCOUNT_ITEMS = re.compile(
+    _OUTSIDE_ACCOUNT.pattern + r"|\b(?:e-?mails?|mails?|inbox|messages?|sms|newsletters?|publish(?:es|ed|ing)?|"
+    r"payments?|purchases?|invoices?|bank|money|refunds?|devices?|blinds?|lights?|thermostats?|appliances?|"
+    r"uac|administrator consent|(?:real|his|the owner's) passwords?)\b",
+    re.IGNORECASE,
+)
 # kind -> (items it must name, what a criterion naming none is told to do instead)
 _KIND_ITEMS: Dict[str, Tuple[re.Pattern, str]] = {
     "device": (_DEVICE_ITEMS, "names no hardware emulation cannot reach: prove it with emulation "
@@ -104,7 +121,27 @@ _KIND_ITEMS: Dict[str, Tuple[re.Pattern, str]] = {
                                                 "prove it with pywinauto/UIA in an unlocked session"),
     "second-machine": (_SECOND_MACHINE_ITEMS, "names no second machine: prove it with the passwordless SSH "
                                               "to a satellite or a fresh clone"),
+    "owner-account": (_OWNER_ACCOUNT_ITEMS, "names no third-party account and no side effect outside the machine "
+                                            "(mail, messages, payments, devices): do the step and prove it yourself"),
 }
+# Hardware and sessions that make a screen criterion more than a screen check.
+_UNREACHABLE_KINDS = ("device", "input-device", "desktop-session", "second-machine")
+# The lane repo's own machine-local config file. An edit that needs a secret, or one
+# of a user-scope file, is not covered.
+_LANE_CONFIG = re.compile(
+    r"(?:git-?ignored|machine-local|\blive\b)[^;]{0,40}?(?:\bconfig\b|\.(?:env|json|toml|ya?ml|ini)\b)"
+    r"|\bconfig[/\\][\w.-]+\.(?:json|toml|ya?ml|ini)\b|\b[\w-]*config[\w-]*\.(?:json|toml|ya?ml|ini)\b",
+    re.IGNORECASE,
+)
+_NOT_LANE_CONFIG = re.compile(
+    r"\b(?:secrets?|tokens?|passwords?|api[- ]?keys?|credentials?|private keys?|user[- ]scope|global)\b"
+    r"|~[/\\]|%USERPROFILE%",
+    re.IGNORECASE,
+)
+# "Open screen X and see Y": both an act of looking and the place looked at.
+_SCREEN_ACT = re.compile(
+    r"\b(?:open(?:s|ed|ing)?|see(?:s|n|ing)?|show(?:s|n|ing)?|appears?|displays?|renders?|visible)\b", re.IGNORECASE)
+_SCREEN_PLACE = re.compile(r"\b(?:settings|screen|page|tab|view|menu|panel|dialog|modal|drawer|board)\b", re.IGNORECASE)
 # What a lane cannot drive on these: Playwright, UIA and the phone profile all need
 # a session and a screen they can reach, so a criterion naming one is not lane-provable.
 _UNDRIVABLE = re.compile("|".join(p.pattern for p in (_INPUT_DEVICE_ITEMS, _DESKTOP_SESSION_ITEMS)), re.IGNORECASE)
@@ -146,7 +183,6 @@ _LIVE_ONLY_PATH_TOKENS = frozenset({"wasapi", "mic", "microphone", "camera", "we
 _NOT_LIVE_INPUT = re.compile(r"\.md$|(^|/)(docs?|tests?)/", re.IGNORECASE)
 # A third party's account only the owner holds (enhancements only). The app's own
 # sign-in is not here: a session drives it with test credentials.
-_THIRD_PARTY = r"google|microsoft|apple|github|telegram|twitter|linkedin|notion|slack|stripe|cloudflare"
 _ACCOUNT_TITLE = re.compile(
     rf"\b(sign[- ]?ups?|oauth|subscriptions?|(?:sign|log)[- ]?in with|"
     rf"(?:{_THIRD_PARTY}) (?:account|sign[- ]?in|log[- ]?in))\b",
@@ -167,13 +203,20 @@ class Decision:
 
 
 def gap_refusal(cls: str, criterion: str) -> Optional[str]:
-    """Why a lane may not hand this gap to the owner, naming the tool to use; None when it holds.
+    """Why a lane may not hand this gap to the owner, naming its own step or tool; None when it holds.
 
-    An allowlisted item of any kind is cut out before the closed refusal list runs, so
-    "on-screen keyboard" is not refused as a keyboard check. A criterion naming a pen
-    or a locked or interactive desktop also drops the browser- and window-driving
-    refusals: no lane can drive those, so Playwright and UIA are no substitute.
+    A config edit is refused first, whatever else the criterion names. An allowlisted
+    item of any kind is cut out before the closed refusal list runs, so "on-screen
+    keyboard" is not refused as a keyboard check. A criterion naming a pen or a locked
+    or interactive desktop also drops the browser- and window-driving refusals: no
+    lane can drive those, so Playwright and UIA are no substitute. A screen check is
+    refused unless the criterion also names unreachable hardware, such a session or a
+    third party's account.
     """
+    config = _LANE_CONFIG.search(criterion)
+    if config and not _NOT_LANE_CONFIG.search(criterion):
+        return (f"{criterion!r} is the lane's own step ({config.group(0).strip()}): edit your repo's config "
+                "yourself (back it up first, never write a secret) and prove the result")
     rest = criterion
     undrivable = bool(_UNDRIVABLE.search(criterion))
     for item_pattern, _ in _KIND_ITEMS.values():
@@ -184,6 +227,11 @@ def gap_refusal(cls: str, criterion: str) -> Optional[str]:
         m = pattern.search(rest)
         if m:
             return f"{criterion!r} is lane-provable ({m.group(0).strip()}): prove it with {tool}"
+    unreachable = _OUTSIDE_ACCOUNT.search(criterion) or any(
+        _KIND_ITEMS[kind][0].search(criterion) for kind in _UNREACHABLE_KINDS)
+    if not unreachable and _SCREEN_ACT.search(criterion) and _SCREEN_PLACE.search(criterion):
+        return (f"{criterion!r} is lane-provable (a screen check): drive the screen with Playwright, record "
+                "VISUAL_PROOF=fresh, tick the criterion and pass no gap for it")
     required = _KIND_ITEMS.get(cls)
     if required and not required[0].search(criterion):
         return f"{criterion!r} {required[1]}"

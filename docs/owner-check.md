@@ -22,7 +22,7 @@ Visual verification by the lane is enough. What is left goes to Roberto only as 
 | Class | Only for |
 | --- | --- |
 | `device` | Real phone hardware or a physical sensor no emulation reaches. The criterion must name one of: on-screen keyboard, keyboard accessory row, mic or microphone, lock screen, background audio, home-screen or PWA install, haptics, camera, car, a physical home device. Anything else is refused with "prove it with emulation". |
-| `owner-account` | An action in an account only Roberto holds, with real side effects or a sign-in only he has (moving real mail, a signup, a login). |
+| `owner-account` | A third party's account, or a real side effect outside the machine. The criterion must name one of: a provider or its sign-in, sign-up, OAuth, subscription, passkey or two-factor; mail, messages, a newsletter or publishing; payments or money; devices, blinds, lights or heating; his real password or an administrator (UAC) consent. A bare "sign in" names no account and is refused. |
 | `physical` | A physical action no automation can perform (plugging hardware, being in a room). |
 | `third-party` | A person other than Roberto, or a paid or external service he must sign up for. |
 | `input-device` | A physical input device no emulation reaches. The criterion must name a pen, stylus, digitizer or drawing tablet. |
@@ -32,6 +32,11 @@ Visual verification by the lane is enough. What is left goes to Roberto only as 
 A criterion that names a pen or a locked or interactive desktop is not refused for the browser- and window-driving words (desktop, keys, click, drag, touch): Playwright and UIA cannot reach those, so they are no substitute. Every other refusal below still applies.
 
 There is no taste class: a genuine design choice is a plan-gate question before the build, never a validation after it.
+
+Two things are the lane's own steps and never a gap:
+
+- **A config edit in its own repo.** A criterion naming a live, gitignored or machine-local config file (or a `config/…` or `*config*` file by name) is refused: the lane backs the file up, edits it and proves the result. An edit that needs a secret, token, password or key, or one of a user-scope file (`~/`, `%USERPROFILE%`), is not covered.
+- **A screen check.** "Open screen X and see Y" (an opening or seeing word plus Settings, screen, page, tab, view, menu, panel, dialog, modal, drawer or board) is refused: the lane drives the screen with Playwright, and a UI criterion covered by `VISUAL_PROOF=fresh` is validated. A criterion that also names unreachable hardware, a locked desktop, a second machine or a third party's account is judged by its class instead.
 
 `finish` refuses (exit 2) any gap whose criterion names something lane-provable, whatever its class, and the refusal names the tool to use instead. The list is closed and matches whole words:
 
