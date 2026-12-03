@@ -27,7 +27,7 @@ def _fmt_age(seconds: Any) -> str:
 # Each digest count token and the `/api/board` source section whose
 # `available` flag says its column is real. An
 # unreadable source hands back empty lists, and `len([])` is a plausible
-# `0` — so a count is only ever rendered through `_source_unavailable`, and a
+# `0` — so a count is only ever rendered through `source_unavailable`, and a
 # new token cannot be added here without naming the source that establishes it.
 # `other` mixes open PRs (github) with job cards, so a
 # missing github fetch makes its total unknown too.
@@ -40,7 +40,7 @@ _DIGEST_COUNTS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _source_unavailable(board: Dict[str, Any], source: str) -> Optional[str]:
+def source_unavailable(board: Dict[str, Any], source: str) -> Optional[str]:
     """Why `board[source]`'s columns can't be counted, or None when they can.
 
     Absent (an older launcher build) is unknown, never "fetched" — only an
@@ -101,7 +101,7 @@ def format_board_digest(
     tokens: List[str] = []
     unknown: Dict[str, List[str]] = {}
     for column, source in _DIGEST_COUNTS:
-        reason = _source_unavailable(board, source)
+        reason = source_unavailable(board, source)
         values = cols.get(column)
         if reason is None and not isinstance(values, list):
             reason = f"column {column!r} missing from the payload"

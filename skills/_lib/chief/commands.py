@@ -467,9 +467,13 @@ def _unconfirmed_dispatch_text(repo: str, number: int, reason: str) -> str:
 
 
 def _dispatch_rail_refusal(args: argparse.Namespace) -> Optional[str]:
-    """Why the rails refuse this dispatch (cap scope, managed marks, repo, cap, yolo, owner check),
-    read from the live Board and settings; None to proceed."""
+    """Why the rails refuse this dispatch (sessions unread, cap scope, managed marks, repo, cap, yolo,
+    owner check), read from the live Board and settings; None to proceed."""
     board = launcher._request(args.base_url, "/api/board")
+    unread = digest.source_unavailable(board, "live_sessions")
+    if unread is not None:
+        # An unread session list arrives as no live cards, which would count as 0 lanes and a free repo.
+        return f"sessions not read: {unread}; live lanes and repo occupancy are unknown, retry"
     columns = board.get("columns") or {}
     settings = launcher._request(args.base_url, "/api/board/chief/settings")
     worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})

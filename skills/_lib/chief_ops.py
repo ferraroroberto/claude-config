@@ -147,7 +147,9 @@ Subcommands
            [--brief-file PATH] [--yolo-confirmed] [--allow-during-fleet-job]
            [--base-url URL]
       Refuses (exit 1, no POST) on an occupied repo, an at/over-cap
-      worker count, `yolo` without `--yolo-confirmed`, a `--brief-file`
+      worker count, a session list the Board could not read
+      (`REFUSED=sessions not read`), `yolo` without
+      `--yolo-confirmed`, a `--brief-file`
       that is missing, unreadable or empty, or an issue labelled
       `needs-owner` (`docs/owner-check.md`; an unreadable issue only prints
       `WARNING=owner-check-unknown`). It also reads `/api/jobs` and
