@@ -123,6 +123,10 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "detect and reclaim own a process under either drive spelling and slash style but never a sibling "
      "checkout or another repo, a surviving holder fails the reclaim, and a restart that leaves the "
      "session-host's port out never touches it (fleet-config#2187)"),
+    ("tray_lifecycle_spare", "repo/tray/test_tray_lifecycle_spare.py",
+     "a restart with -SpareMatch keeps a matching grandchild and its own child on the same PIDs, one without "
+     "it still stops the whole tree, and an unparsable pattern refuses before anything is stopped "
+     "(fleet-config#2393)"),
     ("shell_parse", "hooks/test_shell_parse.py",
      "the shell guards' three tokeniser splits, pinned in tables to what "
      "each guard read before they moved into one `_lib` home, so the move "
