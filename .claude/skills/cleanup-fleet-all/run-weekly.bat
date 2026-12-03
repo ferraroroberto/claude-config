@@ -3,7 +3,7 @@ REM Unattended, all-bucket cleanup wrapper — the fully autonomous sibling of
 REM /cleanup-fleet's attended, single-bucket, human-gated flow. Not wired to
 REM an app-launcher Job by default; register it manually once the first
 REM attended dry run (see SKILL.md's Notes) has proven the Workflow +
-REM TaskOutput poll loop actually carries a run to completion.
+REM in-turn wait loop actually carries a run to completion.
 REM Sonnet 5 + high effort, matching /audit-fleet's shape (a heavy fan-out
 REM orchestrator, not a light single-pass skill); bypassPermissions because a
 REM scheduled run has no human to answer permission prompts. claude_progress.py

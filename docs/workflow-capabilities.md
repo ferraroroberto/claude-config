@@ -35,6 +35,22 @@ No-spawn fallback is explicit and workflow-specific: read-only audits and permit
 
 Native initialization listed `Task`, `TaskOutput`, `TaskStop`; the actual model called its accepted `Agent` alias with `prompt`, `description`, `subagent_type`, `model`, and `run_in_background`. Inspect the current schema rather than assuming the inventory spelling. Foreground calls return terminal content; background IDs require terminal notification/result collection or `TaskOutput` polling. `TaskStop` is available for owned task cancellation; cancellation side effects remain unverified by the smoke below. No per-Agent effort control was established. `Workflow` is an optional specialization only when actually exposed, with its own result/wait path.
 
+### Claude Code CLI 2.1.335
+
+Observed on 2026-12-03 in headless `claude -p --output-format stream-json --verbose --permission-mode bypassPermissions` runs (the scheduled shape), on `claude-sonnet-5` and `claude-opus-5-5`: neither the top-level session nor a sub-agent has `TaskOutput` or `BashOutput`. `Monitor` and `TaskStop` exist. An interactive launcher session lists neither name too.
+
+### Waiting inside a turn (Claude Code)
+
+A turn that must collect background work (a sub-agent, a `Workflow`, a background command) stays open until the work's completion notification arrives; the notification is delivered between the running turn's tool calls, so no output-reading tool is needed (observed headless for a background `Agent` and for a `Workflow`). Never end the turn to wait for it, and an armed `Monitor` is not a wait: arming it returns at once.
+
+- Work that does not need the result: do it, and the notification arrives between those calls.
+- Nothing else to do: make a bounded foreground wait, and repeat it until the notification has arrived. Run it from the fleet-config root with a path that nothing writes, so each call returns `SENTINEL-NOT-READY` with exit 2 after the timeout, which is expected here:
+  `.venv/Scripts/python.exe skills/_lib/scheduled/wait_for_sentinel.py --path <temp-dir>/no-such-sentinel --timeout-seconds <N>`
+  Keep `<N>` at 100 or less to refill a dispatch window promptly; up to 560 for an hours-long run, with the shell tool's own `timeout` set to 600000.
+- Work that writes a result file of its own waits on that file with the same helper (exit 0 when it appears).
+
+A session that does expose a blocking output-collection tool may use it instead.
+
 ### Codex app/API native collaboration
 
 Observed in a session on 2026-09-05. `collaboration.spawn_agent` returns a canonical task ID. `fork_turns: "none"` gives fresh context; full-history forks inherit the parent model/effort and cannot override them. Use fresh context for independent review. `collaboration.wait_agent` waits for mailbox activity, not necessarily task completion; consume delivered `FINAL_ANSWER` results. `list_agents` is an inventory aid, and completed entries can be pruned. `send_message` queues a message without starting an idle turn; `followup_task` can start an idle worker. `interrupt_agent` interrupts the current turn and leaves the agent addressable; it does not promise to kill OS children.

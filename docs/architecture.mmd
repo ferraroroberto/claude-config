@@ -164,7 +164,7 @@ report.py: budgets.toml verdict · ledger.jsonl under ~/.claude/hooks/state/perf
   subgraph fworkflows[".claude/workflows/ — Workflow-tool scripts, no Bash/filesystem access"]
     CLEANUPFLEETALLJS["cleanup-fleet-all.js\nbuild -> validate -> execute -> teardown per issue,\nSERIAL lanes (one bucket, one repo at a time),\ndeterministic retry/escalate gate (max 2 rounds),\nhalts the run on teardown residue (#518),\nreports-without-halting stale index.lock / behind-origin /\nzombie-pinned empty shells (#534)"]
   end
-  CLEANUPFLEETALL -->|invokes + polls TaskOutput to completion| CLEANUPFLEETALLJS
+  CLEANUPFLEETALL -->|invokes + waits in-turn to completion| CLEANUPFLEETALLJS
   CLEANUPFLEETALLJS -->|build/execute agents reuse| ISSUEEXTRA
   CLEANUPFLEETALLJS -->|every agent forces --force-worktree| LIB
   ACCPKG -.->|control-flow suite: seriality, teardown, halt| CLEANUPFLEETALLJS

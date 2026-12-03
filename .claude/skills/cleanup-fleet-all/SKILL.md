@@ -38,7 +38,7 @@ All retry/ship decision-making lives in **`.claude/workflows/cleanup-fleet-all.j
 - **Shell:** use the actual execution tool’s declared shell; translate examples without mixing Bash and PowerShell syntax.
 - **The orchestrator (this skill) only does cheap, safe work:** auth check, the issue fetch, grouping/dedupe (model-side, no jq/python), the rate-gate check, invoking the decision script through an available adapter, and post-flight reporting. **It never edits source, commits, pushes, or merges** — every write happens inside an agent spawned by the workflow script.
 - **Never disturb in-progress work.** A repo that is dirty or off its default branch is skipped and reported — never stashed, never force-switched. Skipped is not dropped: it is deferred, retried once after the last bucket, and recorded durably (steps 5, 7b, 8c).
-- **Never background a tool call in this skill — the rule that matters most here.** Runs headless via `run-weekly.bat`'s one-shot headless agent process (streamed through `claude_progress.py`), no persistent turn loop, no human, **no wake-up mechanism**: launching a command and ending the turn to "wait for it" silently kills the run — CLI exits `exit_code: 0` (false success) while nothing past that point happens (fleet-config#314, the exact failure `/audit-fleet` hit twice). Applies to the `Workflow` call in step 7 exactly as much as a backgrounded `Agent` dispatch — `Workflow` also returns immediately and notifies later. Every long-running call, **including the rate-gate wait**, must run synchronously (foreground) or poll to completion **within the same turn** (`TaskOutput` with `block: true`, re-issued in a loop; or `Monitor`'s until-loop for the rate-gate wait) — never fire-and-forget.
+- **Never background a tool call in this skill — the rule that matters most here.** Runs headless via `run-weekly.bat`'s one-shot headless agent process (streamed through `claude_progress.py`), no persistent turn loop, no human, **no wake-up mechanism**: launching a command and ending the turn to "wait for it" silently kills the run — CLI exits `exit_code: 0` (false success) while nothing past that point happens (fleet-config#314, the exact failure `/audit-fleet` hit twice). Applies to the `Workflow` call in step 7 exactly as much as a backgrounded `Agent` dispatch — `Workflow` also returns immediately and notifies later. Every long-running call, **including the rate-gate wait**, must run synchronously (foreground) or be waited on to completion **within the same turn** (`docs/workflow-capabilities.md` § Waiting inside a turn; `Monitor`'s until-loop for the rate-gate wait) — never fire-and-forget.
 - **Degrade, don't block.** A per-repo failure is reported and skipped; only a pre-flight failure stops the whole run. Nothing here waits on an interactive prompt — there's nobody to answer one.
 
 ## Steps
@@ -136,13 +136,13 @@ Build `issuesByBucket` — `{ "<bucket>": [{ repo, number, title, body }, ...], 
 Workflow({ script: "<full contents of .claude/workflows/cleanup-fleet-all.js>", args: { issuesByBucket, windowArmed } })
 ```
 
-This returns a task id immediately. **Do not stop and wait for a notification** — per the Execution rules, immediately enter a blocking poll loop:
+This returns a task id immediately. **Do not end the turn to wait for its notification** — per the Execution rules, immediately enter the in-turn wait loop (`docs/workflow-capabilities.md` § Waiting inside a turn):
 
 ```
-TaskOutput(task_id: <id>, block: true, timeout: 600000)
+.venv/Scripts/python.exe skills/_lib/scheduled/wait_for_sentinel.py --path <temp-dir>/no-such-sentinel --timeout-seconds 560
 ```
 
-Re-issue this call (each blocks up to 10 minutes) until the returned status is `completed`, as consecutive tool calls within this same turn — this may take many calls over several hours for a full run, and that's expected. Serial lanes make a full run slower in wall-clock than the old parallel shape; that is the trade being bought, not a regression to fix.
+Run it with the shell tool's `timeout` at 600000; exit 2 (`SENTINEL-NOT-READY`) is expected. Re-issue this call until the workflow's completion notification arrives between two calls, as consecutive tool calls within this same turn — this may take many calls over several hours for a full run, and that's expected. Serial lanes make a full run slower in wall-clock than the old parallel shape; that is the trade being bought, not a regression to fix.
 
 The workflow's return value is `{ buckets: [{ bucket, results: [...], skipped? }, ...], halted, deferred, promotions }`:
 
