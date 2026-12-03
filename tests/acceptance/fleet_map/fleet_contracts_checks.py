@@ -196,7 +196,7 @@ def _fleet_contracts_check() -> Tuple[int, int]:
     toml = 'layer = "enabling"\nicon = "🧠"\ndescription = "A hub."\ndepends_on = ["nope"]\n'
     residual = {"enabling": [{"ic": "🧠", "nm": "ghost-repo", "ds": "fallback"}]}
     real_read = bd.read_fleet_toml
-    bd.read_fleet_toml = lambda _repo_dir: toml
+    bd.read_fleet_toml = lambda _repo_dir, _reader=None: toml
     try:
         refused: list = []
         built = bd.build(residual, {"ghost-repo": REPO}, refused)
@@ -206,7 +206,7 @@ def _fleet_contracts_check() -> Tuple[int, int]:
     finally:
         bd.read_fleet_toml = real_read
 
-    kind, msg = _refusal(lambda: fc.check_docs("ghost-repo", REPO, None, [{"doc": "no/such.md"}]))
+    kind, msg = _refusal(lambda: fc.check_docs("ghost-repo", lambda doc: (REPO / doc).is_file(), [{"doc": "no/such.md"}]))
     check("fleet_contracts: an interface doc missing from the repo is refused by name",
           kind == "MissingInterfaceDoc" and "ghost-repo" in msg and "no/such.md" in msg, msg or "accepted")
 

@@ -11,11 +11,10 @@ recomputed from the issue and its PR, with no in-session proof assumed.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from owner_check import backfill, rule
+from owner_check import backfill, github, rule
 
 KEEP = "keep"
 CLEAR = "clear"
@@ -55,12 +54,8 @@ class Verdict:
     why: str = ""
 
 
-def _pr_number(proof: Sequence[str]) -> Optional[int]:
-    for link in proof:
-        m = re.search(r"/pull/(\d+)", link)
-        if m:
-            return int(m.group(1))
-    return None
+def _first_pr(proof: Sequence[str]) -> Optional[Tuple[str, int]]:
+    return next((found for found in map(github.pr_of_url, proof) if found), None)
 
 
 def _split(reason: str) -> List[str]:
@@ -105,7 +100,7 @@ def classify_recorded(part: str) -> str:
 def reclassify(
     item: dict,
     issue: dict,
-    pr_files: Callable[[int], List[Tuple[str, str]]],
+    pr_files: Callable[[str, int], List[Tuple[str, str]]],
 ) -> Verdict:
     """Keep or clear one `validate-after` item. `issue` is `github.fetch_issue`'s dict."""
     parts = _split(item.get("reason") or "")
@@ -113,14 +108,14 @@ def reclassify(
         return Verdict(UNKNOWN, [], [], "no recorded reason to re-check")
     recorded = [(part, classify_recorded(part)) for part in parts]
     kept = [part for part, kind in recorded if kind in ("lane", "hand")]
-    pr = _pr_number(item.get("proof") or [])
+    pr = _first_pr(item.get("proof") or [])
     fired: List[str] = []
     if pr is None:
         if any(kind.startswith("rule:") for _part, kind in recorded):
             return Verdict(UNKNOWN, kept, [], "no PR link to re-read the diff")
     else:
         # No proof is inferred from history, so a recorded device reason never drops here.
-        decision = rule.decide(issue["labels"], issue["title"], issue["body"], pr_files(pr), rule.VERIFIED_NA)
+        decision = rule.decide(issue["labels"], issue["title"], issue["body"], pr_files(*pr), rule.VERIFIED_NA)
         fired = list(decision.reasons)
     now = kept + fired
     still = {classify_recorded(r).split(":", 1)[-1] for r in fired}

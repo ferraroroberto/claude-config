@@ -28,11 +28,13 @@ import enum
 import json
 import re
 import sys
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chief.models import DISPATCH_MODELS as MODELS  # noqa: E402
 from fleet_core.hooks_state import state_dir  # noqa: E402
 from fleet_core.state_rows import iso_z, state_lock, utc_now, write_rows  # noqa: E402
 
@@ -58,8 +60,6 @@ QUEUE_STATUSES = tuple(status.value for status in QueueStatus)
 # Why a row is `parked`. Only `owner` rows are Roberto's to act on, and they
 # ride the `needs-owner` label into the Board's "Waiting for start".
 PARKED_KINDS = ("owner", "umbrella", "blocked-by")
-# The model a lane or build item runs on, picked per task by docs/model-tiers.md.
-MODELS = ("opus", "sonnet")
 
 # "One short line" -- long enough for a real title, short enough for a phone chip row.
 MAX_TEXT = 200
@@ -75,6 +75,13 @@ QUEUE_FIELDS = {"repo", "ref", "title", "status", "note", "model", "kind", "bloc
 WAITING_FIELDS = {"text", "ref", "id", "repo", "question", "detail", "recommendation",
                   "options", "multi", "asked_at"}
 OPTION_FIELDS = {"label", "description", "recommended"}
+# Optional at the top level and dropped when empty, so a plan with no reminder is
+# exactly the shape a writer without reminders accepts.
+REMINDERS = "reminders"
+REMINDER_FIELDS = {"id", "ref", "when", "note", "set_at", "fired_at"}
+# A fired row only proves the reminder was delivered; past this it is dropped on the next add.
+FIRED_REMINDER_KEEP = timedelta(days=14)
+AFTER_JOB = "after-job:"
 
 _LOCAL_REF = re.compile(r"#[1-9][0-9]*")
 # A lane that runs a skill (an upstream-sync run) has no issue, so its `item` names the skill.
@@ -88,6 +95,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Letter-first, so `unwait <key>` can still tell an id from a 1-based index.
 _ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _AUTO_ID = re.compile(r"q([1-9][0-9]*)")
+_REMINDER_ID = re.compile(r"[0-9a-f]{32}")
+# The launcher's own Job-id rule, at most 64 characters.
+_JOB_ID = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def plan_file() -> Path:
@@ -141,14 +151,14 @@ def _check_model(errors: List[str], where: str, row: Dict[str, Any]) -> None:
 def validate(doc: Any) -> List[str]:
     """Every reason `doc` is not a v1 plan this writer may publish; empty = valid."""
     errors: List[str] = []
-    if not _check_fields(errors, "plan", doc, TOP_FIELDS, TOP_FIELDS):
+    if not _check_fields(errors, "plan", doc, TOP_FIELDS | {REMINDERS}, TOP_FIELDS):
         return errors
     if doc.get("version") != VERSION:
         errors.append(f"version: must be {VERSION}")
     stamp = doc.get("updated_at")
     if not isinstance(stamp, str) or not _ISO_Z.fullmatch(stamp):
         errors.append("updated_at: must be a UTC timestamp like 2026-09-26T14:40:00Z")
-    for key in ("lanes", "queue", "waiting_on_roberto"):
+    for key in ("lanes", "queue", "waiting_on_roberto", REMINDERS):
         if key in doc and not isinstance(doc[key], list):
             errors.append(f"{key}: must be a list")
     if errors:
@@ -202,7 +212,37 @@ def validate(doc: Any) -> List[str]:
         if not _check_fields(errors, where, row, WAITING_FIELDS, {"text"}):
             continue
         _check_waiting(errors, where, row, ids)
+    _check_reminders(errors, doc.get(REMINDERS, []))
     return errors
+
+
+def _check_reminders(errors: List[str], rows: List[Any]) -> None:
+    ids: set = set()
+    for i, row in enumerate(rows):
+        where = f"{REMINDERS}[{i}]"
+        if not _check_fields(errors, where, row, REMINDER_FIELDS, REMINDER_FIELDS - {"fired_at"}):
+            continue
+        key = row.get("id")
+        if not isinstance(key, str) or not _REMINDER_ID.fullmatch(key):
+            errors.append(f"{where}.id: must be 32 lowercase hex characters")
+        elif key in ids:
+            errors.append(f"{where}.id: {key} is already used by another reminder")
+        else:
+            ids.add(key)
+        ref = row.get("ref")
+        if not isinstance(ref, str) or not _QUALIFIED_REF.fullmatch(ref):
+            errors.append(f"{where}.ref: must be repo#N")
+        _check_text(errors, f"{where}.note", row.get("note"), required=True)
+        when = row.get("when")
+        try:
+            canonical = isinstance(when, str) and parse_when(when) == when
+        except ValueError:
+            canonical = False
+        if not canonical:
+            errors.append(f"{where}.when: must be a UTC timestamp like 2026-09-26T14:40:00Z or after-job:<job id>")
+        for name in ("set_at", "fired_at"):
+            if name in row and not _is_stamp(row[name]):
+                errors.append(f"{where}.{name}: must be a UTC timestamp like 2026-09-26T14:40:00Z")
 
 
 def _check_kind(errors: List[str], where: str, row: Dict[str, Any]) -> None:
@@ -509,7 +549,7 @@ def _apply_kind(row: Dict[str, Any], status: str, kind: Optional[str]) -> None:
         if not state:
             raise ValueError(f"{ref} has no needs-owner label, so it would not reach Waiting for "
                              f'start: run `owner_check mark {ref} --kind before-start --reason "..." '
-                             '--try "..."` first')
+                             '--try "..." --run "<where>: <command|URL|screen>" --expect "..."` first')
     row["kind"] = parsed
     if blocker:
         row["blocked_by"] = blocker
@@ -744,3 +784,63 @@ def clear_waiting(doc: Dict[str, Any], key: str) -> bool:
         return False
     doc["waiting_on_roberto"] = kept
     return True
+
+
+# ---- reminders ---------------------------------------------------------------
+
+def parse_stamp(value: str) -> datetime:
+    """An ISO time with an explicit offset, as UTC at second precision.
+
+    A time with no offset is refused: the chief reads three clocks, so guessing
+    which one a bare time meant would fire the reminder at the wrong hour.
+    """
+    try:
+        moment = datetime.fromisoformat(value)
+        if moment.utcoffset() is None:
+            raise ValueError("no UTC offset")
+        return moment.astimezone(timezone.utc).replace(microsecond=0)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"expected an ISO time with Z or an offset, got {value!r} ({exc})") from exc
+
+
+def _is_stamp(value: Any) -> bool:
+    try:
+        return isinstance(value, str) and iso_z(parse_stamp(value)) == value
+    except ValueError:
+        return False
+
+
+def parse_when(spec: str) -> str:
+    """`--when` in its stored form: `YYYY-MM-DDTHH:MM:SSZ` or `after-job:<job id>`."""
+    text = spec.strip()
+    if text.startswith(AFTER_JOB):
+        if not _JOB_ID.fullmatch(text[len(AFTER_JOB):]):
+            raise ValueError(f"after-job needs a Job id (lowercase letters, digits and hyphens), got {spec!r}")
+        return text
+    return iso_z(parse_stamp(text))
+
+
+def add_reminder(doc: Dict[str, Any], ref: str, when: str, note: str, now: Optional[datetime] = None) -> str:
+    """Store one reminder; returns its id, which is also the id of the event it becomes."""
+    moment = now or utc_now()
+    repo, local = split_ref(ref)
+    row = {"id": uuid.uuid4().hex, "ref": f"{repo}{local}", "when": parse_when(when),
+           "note": note.strip(), "set_at": iso_z(moment)}
+    kept = [old for old in doc.get(REMINDERS, [])
+            if "fired_at" not in old or moment - parse_stamp(old["fired_at"]) <= FIRED_REMINDER_KEEP]
+    doc[REMINDERS] = [*kept, row]
+    return row["id"]
+
+
+def drop_reminder(doc: Dict[str, Any], key: str) -> str:
+    """Drop the one reminder whose id starts with `key`; returns the full id."""
+    rows = doc.get(REMINDERS, [])
+    matches = [row["id"] for row in rows if key and row["id"].startswith(key)]
+    if len(matches) != 1:
+        raise ValueError(f"{key!r} matches {len(matches)} reminders; pass an id from `plan remind --list`")
+    kept = [row for row in rows if row["id"] != matches[0]]
+    if kept:
+        doc[REMINDERS] = kept
+    else:
+        doc.pop(REMINDERS)
+    return matches[0]

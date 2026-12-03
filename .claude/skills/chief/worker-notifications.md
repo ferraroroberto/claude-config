@@ -36,7 +36,8 @@ On one of these:
 A worker's turn ending — finished, a question asked in plain text (its
 `AskUserQuestion` is blocked), or gave up — reaches you the same way, as a
 mailbox event (see "Waking"). So does a worker that died without firing any
-hook: the launcher's reaper records it as a `session-end`. No worker event is
+hook: the launcher's reaper records it as a `session-end`. A lane you stopped
+yourself (`STOP_MARK=written`) sends neither. No worker event is
 a typed message; the only line ever typed for them is the fixed, data-free
 doorbell, and only while your input line is empty, so none collides with
 Roberto typing through the same input channel.

@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from unittest import mock
 
 from _suite import _exchange_columns, _h, check, co  # noqa: E402
 from chief import say_recovery  # noqa: E402
@@ -55,6 +56,9 @@ def _run_sid_cmd(fn, sid, *, kill=False):
 
 
 _prefix_tmp = Path(tempfile.mkdtemp(prefix="chief_ops_prefix_"))
+# `stop` writes a mark into the mailbox; keep it out of the live state dir.
+_prefix_state = mock.patch.dict(os.environ, {"CLAUDE_HOOKS_STATE_DIR": str(_prefix_tmp / "state")})
+_prefix_state.start()
 try:
     _prefix_brief = _prefix_tmp / "brief.md"
     _prefix_brief.write_text("steer text", encoding="utf-8")
@@ -82,6 +86,7 @@ try:
     check(_path == "/api/claude-code/sessions/deadbeefdeadbeefdeadbeefdeadbeef/input",
           "cmd_say: an id matching no live session is passed through unchanged (real endpoint decides)")
 finally:
+    _prefix_state.stop()
     shutil.rmtree(_prefix_tmp, ignore_errors=True)
 
 

@@ -13,6 +13,10 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the chief inbox's writer -- Claude/Codex/Pi turn-end and exit through "
      "the real adapter hooks, managed vs human-started vs undetermined -- "
      "against a temp state dir (fleet-config#999)"),
+    ("handover_distill", "chief_ops/test_handover_distill.py",
+     "the chief handover distill -- a byte-identical archive, an unchanged live "
+     "log, atomic publish, each busy and unknown skip, and what the real "
+     "SessionStart hook hands back from a good, missing or bad pair"),
     ("chief_needs_input", "chief_ops/test_chief_needs_input.py",
      "a chief-managed worker's needs-input through the mailbox -- Claude's "
      "permission_prompt and Codex's PermissionRequest each write one "
@@ -42,11 +46,22 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "renders a cap-raised event (old/new, a non-integer bound as -), "
      "count and ack it like every kind, and leave worker lines unchanged "
      "(fleet-config#1839)"),
+    ("chief_reminders", "chief_ops/test_chief_reminders.py",
+     "the chief's follow-up reminders -- `plan remind` refusing malformed "
+     "input with nothing written, `plan fire-reminders` publishing one event "
+     "per due reminder (repeated, racing and crashed evaluations included) and "
+     "reporting unreadable run facts as unknown, and the reminder event "
+     "through the real inbox (fleet-config#2351)"),
     ("chief_mailbox", "chief_ops/test_chief_mailbox.py",
      "the chief mailbox v2 reader -- claim into .claimed/, ack, re-offer of "
      "an unacked claim after the stale window (injected clock), the "
      "file-name pending count docs/chief-mailbox.md defines, two racing "
      "readers, and the dispatch_id row field (fleet-config#1455)"),
+    ("chief_stop_mark", "chief_ops/test_stop_mark.py",
+     "one session-end per session and none after a confirmed chief stop -- "
+     "the session-end stamp and stop mark through the real hook and "
+     "`chief_ops.py stop`, the sweep of unclaimed events, an unexpected "
+     "death and an unreadable mark still waking the chief (fleet-config#2350)"),
     ("chief_ops_board", "chief_ops/test_board_and_delivery.py",
      "the fleet chief's board reading -- repo occupancy, the alive-worker "
      "count, find_chief -- and `steer_delivery.py`, the say --verify "
@@ -100,9 +115,9 @@ _CHIEF_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "a temp inbox (fleet-config#1896)"),
     ("chief_sweep", "chief_ops/test_chief_sweep.py",
      "the chief's worktree sweep -- every class (finished incl. a "
-     "squash-merged branch, in-use, has-work incl. a dirty tree, "
-     "orphan-empty, unknown) against throwaway worktrees, --apply removing "
-     "only finished and orphan-empty and reporting a folder that stays, an "
+     "squash-merged branch and a detached identical, patch-upstream or earlier-commit tree, in-use, has-work incl. a dirty tree, "
+     "orphan-empty, unknown) against throwaway worktrees, registered worktrees under any name, "
+     "--apply removing only finished and orphan-empty and reporting a folder that stays, an "
      "unreadable board degrading removable verdicts to unknown, and the "
      "idle-finished session list (fleet-config#1496)"),
     ("audit_quote", "audit/test_audit_quote.py",

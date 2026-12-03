@@ -368,7 +368,7 @@ check(all(s == "pass" for s in statuses_c.values()), f"compliant: every rule pas
 check(all(v["score"] == 100.0 and v["grade"] == "A" and not v["unmeasured"] for v in out_c["categories"].values()),
       "compliant: every category 100/A, measured")
 check(out_c["overall"] == {"score": 100.0, "grade": "A", "unmeasured": False}, "compliant: overall A")
-check(out_c["schema_version"] == 1 and out_c["rubric_version"] == "1.43.0" and out_c["target"] == "fixture-app"
+check(out_c["schema_version"] == 1 and out_c["rubric_version"] == "1.44.0" and out_c["target"] == "fixture-app"
       and out_c["commit"].startswith("0000") and out_c["generated_at"].endswith("Z"), "evaluate envelope keys")
 check([s["id"] for s in out_c["screens"]] == ["desktop-light-home", "iphone-light-home", "desktop-light-dialog-edit"],
       "evaluate echoes the screen list")
@@ -408,6 +408,21 @@ check(_inv_cat == {"error": None, "components": {
       f"vendored_components: a class goes to the component that leads a selector with it (icon-button, not modal), one used "
       f"nowhere else stays its definer's part, one several lead (.icon) goes to nobody, and a classless or non-web entry is "
       f"left out -- {_inv_cat}")
+_req_scaffold = STATE / "inv-scaffold-requires"
+for _name, _css in (("settings-group", ".settings-row { } .settings-row .chev { }"), ("auto-update", ".settings-row { } .au-note { }"),
+                    ("fullscreen", ".fs .settings-row { }")):
+    (_req_scaffold / "app/webapp/static/_vendored" / _name).mkdir(parents=True)
+    (_req_scaffold / "app/webapp/static/_vendored" / _name / f"{_name}.css").write_text(_css, encoding="utf-8")
+(_req_scaffold / ".fleet.toml").write_text(
+    "[components]\n"
+    'settings-group = { src = "app/webapp/static/_vendored/settings-group" }\n'
+    'auto-update = { src = "app/webapp/static/_vendored/auto-update", requires = ["switch", "settings-group"] }\n'
+    'fullscreen = { src = "app/webapp/static/_vendored/fullscreen", requires = ["settings-group"] }\n', encoding="utf-8")
+_req_cat = capture.vendored_components(str(_req_scaffold))["components"]
+check(_req_cat == {"auto-update": {"roots": ["au-note"], "parts": []}, "fullscreen": {"roots": ["fs"], "parts": []},
+                   "settings-group": {"roots": ["settings-row"], "parts": ["chev"]}},
+      f"vendored_components: a class several components lead goes to the one the others require (settings-row stays "
+      f"settings-group's when auto-update, which requires it, restyles it) -- {_req_cat}")
 _inv_missing = capture.vendored_components(str(_inv_scaffold / "nope"))
 check(capture.vendored_components(None) == {"components": None, "error": "no scaffold checkout"}
       and _inv_missing["components"] is None and "no catalog at" in _inv_missing["error"],

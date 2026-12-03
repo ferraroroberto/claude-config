@@ -1,4 +1,5 @@
 # BEGIN vendored-copies (generated from .fleet.toml [vendored]; edit the manifest, not this block)
+/docs/fleet-glossary.md
 /scripts/comment_ratchet.py
 /scripts/conventions_ratchet.py
 /scripts/conventions_readers.py
@@ -6,9 +7,11 @@
 /scripts/dead_code_ratchet.py
 /scripts/doc_refs_ratchet.py
 /scripts/docs_ratchet.py
+/scripts/glossary_ratchet.py
 /scripts/instruction_frontmatter.py
 /scripts/instruction_ratchet.py
 /scripts/instruction_repeats.py
+/scripts/personal_data_ratchet.py
 /scripts/ratchet_baseline.py
 /scripts/request_budget_ratchet.py
 /scripts/request_budget_scan.py
@@ -18,6 +21,7 @@
 /scripts/structure_band.py
 /scripts/structure_layout.py
 /scripts/structure_ratchet.py
+/scripts/test_value/test_value_mutants.py
 /scripts/test_value_ratchet.py
 /skills/_lib/unit_history/spawn_probe
 /skills/_lib/unit_history/unit_ledger.py

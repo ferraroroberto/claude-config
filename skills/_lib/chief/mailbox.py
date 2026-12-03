@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fleet_core import hooks_state, runtime_files
+from fleet_core.state_rows import write_rows
 
 from . import digest
 
@@ -60,6 +61,23 @@ def chief_inbox_dir() -> Path:
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def write_event(inbox: Path, event: Dict[str, Any]) -> Path:
+    """Publish `event` into `inbox` as `<ms>-<id>.json`, atomically.
+
+    `write_rows` creates the directory and writes through a `.<name>.<random>.tmp` sibling that
+    `os.replace` lands, so a reader never sees a partial file.
+    """
+    target = inbox / f"{_now_ms()}-{event['id']}.json"
+    write_rows(target, event)
+    return target
+
+
+def is_published(inbox: Path, event_id: str) -> bool:
+    """Whether an unacked event with this id is there, claimed or not. Raises `OSError` when unlistable."""
+    return any(_split_event_name(path.name)[1] == event_id
+               for path in _event_files(inbox) + _event_files(inbox / CLAIMED_DIRNAME))
 
 
 def _split_event_name(name: str) -> Tuple[Optional[int], str]:
@@ -367,6 +385,22 @@ def _proposals_lines(event: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def _reminder_lines(event: Dict[str, Any]) -> List[str]:
+    """A `reminder` event's head line, its note and, for an `after-job` one, the run that fired it.
+
+    The chief set it for itself, so there is no worker. A missing field reads `-`
+    rather than rejecting the event: it still wakes the chief.
+    """
+    def field(name: str) -> str:
+        value = event.get(name)
+        return "-" if value in (None, "") else str(value)
+
+    lines = [f"- reminder {field('ref')} when={field('when')}", f"  note: {field('note')}"]
+    if event.get("run_id") not in (None, ""):
+        lines.append(f"  job={field('job_id')} run={field('run_id')} outcome={field('outcome')}")
+    return lines
+
+
 def _kind_lines(event: Dict[str, Any]) -> Optional[List[str]]:
     """The head (and detail) lines of an event kind that is not a worker's, or None for a worker's."""
     kind = event.get("kind")
@@ -380,6 +414,8 @@ def _kind_lines(event: Dict[str, Any]) -> Optional[List[str]]:
         return _cap_raised_lines(event)
     if kind == "proposals":
         return _proposals_lines(event)
+    if kind == "reminder":
+        return _reminder_lines(event)
     return None
 
 

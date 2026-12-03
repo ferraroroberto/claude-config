@@ -11,6 +11,9 @@ This document is the cross-repo contract. A second implementation (app-launcher 
     <published_ms>-<id>.json          published, unclaimed events   (pending)
     .claimed/<claimed_at_ms>-<id>.json  v2 claims awaiting ack        (pending once stale)
     .event.<random>.tmp               a writer's temp file            (ignore)
+    .session-end-<sid>.stamp          a session-end was published     (ignore when counting)
+    .stopped-<sid>.stamp              the chief stopped this session  (ignore when counting)
+    .turn-end-<sid>                   the hook's turn-end debounce    (ignore)
     .claim-<pid>-<ns>/                a retired v1 reader's claim folder (ignore)
 ```
 
@@ -24,6 +27,21 @@ This document is the cross-repo contract. A second implementation (app-launcher 
 - **Atomic publish.** Write the JSON to a temp file in the same directory whose name starts with `.` and ends with `.tmp`, then `os.replace` it to `<published_ms>-<id>.json`. A reader therefore never sees a partially written `.json`.
 - **A writer in another repo publishes into the directory. It never imports from `hooks/`.** The file format below is the whole interface.
 - Writers never touch `.claimed/`.
+
+## Session-end and stop marks
+
+Two dot-prefixed marker files keep one session's end from waking the chief twice, or at all once the chief stopped it. `<sid>` is the full launcher session id. **Presence as a regular file is the whole signal**: the content is empty and is never parsed. Both are cross-repo: a writer in another repo reads and writes them by name and imports nothing.
+
+| Mark | Meaning | Written by | Read by |
+|---|---|---|---|
+| `.session-end-<sid>.stamp` | A `session-end` for this sid was published. It outlives the event file, so an acked event still counts. | Whoever publishes the `session-end`, right after the publish succeeds: the hook (`hooks/chief_inbox.py`), or the launcher's reaper. | The same writers, before publishing a `session-end`: present means skip. |
+| `.stopped-<sid>.stamp` | The chief confirmed a stop of this sid. | `chief_ops.py stop` (`skills/_lib/chief/stop_mark.py`), only after `STOPPED`; `UNCONFIRMED` and `STILL_LIVE` write nothing. | The hook before a `turn-end` or `session-end`, and the launcher's reaper before a `session-end`: present means skip. |
+
+- **Stop order:** `stop` writes the mark, then removes that sid's unclaimed `turn-end` and `session-end` files from the root. A claimed file is left for `ack`; `needs-input` and every other kind stay. It prints `STOP_MARK=written swept=<n> unread=<n>`, or `STOP_MARK=unknown reason=...` when the mark could not be written (the stop itself stands, and its exit code does not change). The hook re-reads the mark after publishing and takes its own event back, so an event published during the stop is caught by one side or the other.
+- **Unreadable is not present.** A mark that cannot be checked, or is not a regular file, suppresses nothing: the writer publishes and logs that the dedupe was not established.
+- **A session that goes on is not stamped.** A `SessionEnd` with reason `clear` or `resume` publishes as usual and neither reads nor writes the session-end stamp, so the later real end still wakes the chief.
+- **Neither mark:** the first writer to see the end publishes exactly one `session-end`.
+- **Retirement:** `stop` deletes marks older than 7 days. Session ids are never reused.
 
 ## Event schema (v2)
 
@@ -49,13 +67,13 @@ This document is the cross-repo contract. A second implementation (app-launcher 
 |---|---|
 | `v` | Schema version, `2`. Absent on v1 events. |
 | `id` | Equals the file name's id. The dedupe key: a re-offered event keeps its `id`. |
-| `kind` | `turn-end`, `session-end`, `needs-input`, `job-failed`, `ci-failed`, `machine-critical`, `cap-raised` or `proposals`. A `needs-input` is a worker blocked on a permission gate (Claude `permission_prompt`, Codex `PermissionRequest`), written only while a chief is live. A `job-failed` is an app-launcher Job run that failed, see [Job events](#job-events-kind-job-failed). A `ci-failed` is a red GitHub Actions run on a fleet repo's default branch, see [CI events](#ci-events-kind-ci-failed). A `machine-critical` is the local-llm-hub health watch reaching `act` on a critical machine metric, see [Machine events](#machine-events-kind-machine-critical). A `cap-raised` is the Settings worker cap saved higher, see [Cap events](#cap-events-kind-cap-raised). A `proposals` is the weekly learning-log run offering candidate issues, see [Proposal events](#proposal-events-kind-proposals). |
+| `kind` | `turn-end`, `session-end`, `needs-input`, `job-failed`, `ci-failed`, `machine-critical`, `cap-raised`, `proposals` or `reminder`. A `needs-input` is a worker blocked on a permission gate (Claude `permission_prompt`, Codex `PermissionRequest`), written only while a chief is live. A `job-failed` is an app-launcher Job run that failed, see [Job events](#job-events-kind-job-failed). A `ci-failed` is a red GitHub Actions run on a fleet repo's default branch, see [CI events](#ci-events-kind-ci-failed). A `machine-critical` is the local-llm-hub health watch reaching `act` on a critical machine metric, see [Machine events](#machine-events-kind-machine-critical). A `cap-raised` is the Settings worker cap saved higher, see [Cap events](#cap-events-kind-cap-raised). A `proposals` is the weekly learning-log run offering candidate issues, see [Proposal events](#proposal-events-kind-proposals). A `reminder` is a follow-up the chief set for itself falling due, see [Reminder events](#reminder-events-kind-reminder). |
 | `event` | v1 compatibility: `Stop` or `SessionEnd`. Kept so a v1 reader would still name the event. A `needs-input` event carries its harness's own event name (`Notification` or `PermissionRequest`); readers name it by `kind`. |
 | `launcher_sid`, `repo`, `number`, `agent`, `ts` | Unchanged from v1. `ts` is UTC, second precision, `Z` suffix. |
 | `dispatch_id` | The per-dispatch handle `chief_ops.py dispatch` prints as `DISPATCH_ID=` and stores in the `chief-managed.json` row. `null` for a worker dispatched without one (for example straight from the launcher). |
 | `excerpt` | The last 1,500 characters of the worker's final reply. For `needs-input`, the hook's one-line prompt instead (at most 300 characters). Claude names the pending tool call, found in the tail of the parent transcript and of recently active sub-agent transcripts: `permission: Bash <command head> (parent)` or `(sub-agent <id8>)`; no pending call found reads `pending call: unknown (payload message: ...)` or `(default text: ...)`, never a bare idle line. Codex: `Codex in fleet-config awaits approval to edit files`. It is never an empty string: no readable reply means `null`. |
 | `excerpt_source` | `payload` (the harness's own last-assistant field), `transcript` (the tail of `transcript_path`), `prompt` (a `needs-input` event's classified prompt), or `null`. |
-| `busy` | `true` only on a `turn-end` written while the agent process still had a shell, python, node, npm, pytest, git or curl child running; absent otherwise. `inbox` prints it as `(busy)`; the worker only paused. An unreadable process table leaves it absent. A second `turn-end` from one session within 45 s of the last is not written at all; `session-end` and `needs-input` are never filtered. |
+| `busy` | `true` only on a `turn-end` written while the agent process still had a shell, python, node, npm, pytest, git or curl child running; absent otherwise. `inbox` prints it as `(busy)`; the worker only paused. An unreadable process table leaves it absent. A second `turn-end` from one session within 45 s of the last is not written at all; `session-end` and `needs-input` are never debounced (a `session-end` follows [the marks](#session-end-and-stop-marks)). |
 | `excerpt_unavailable` | Why `excerpt` is `null`. Present only then. |
 
 Excerpt sources per harness, verified live:
@@ -146,6 +164,25 @@ A failed GitHub Actions run on a fleet repo's default branch is published as one
 | `excerpt`, `excerpt_source` | At most ~1,500 characters from the failed step's log, with `excerpt_source: "ci-log"`. The producer redacts it by the `job-failed` rule: no private data (secrets, tokens, private paths and the like). `excerpt` and `excerpt_source` are `null`, with `excerpt_unavailable`, when no failed step log can be read. |
 
 The dedupe key is `repo` + `run_id`: the producer writes one event per failed run and never a second for the same pair, and the event `id` is the claim and ack key as for every event. Readers render the event as `ci <workflow> failed repo=<repo> sha=<sha7> run=<run_id>` (`-` for any missing field), then a `conclusion=… event=… at=… jobs=… url=…` line, then the excerpt lines. How the chief handles one: `.claude/skills/chief/ci-failed.md`.
+
+#### An adopter's red in the Mac nightly
+
+project-scaffolding's `nightly-mac` workflow runs one job per adopter repo, named after it, and ends green when only an adopter's own tests fail. When the latest finished nightly is green, the producer publishes one `ci-failed` event per failed adopter job, against the adopter. The shape and `kind` are the same; these fields differ in meaning:
+
+| Field | Adopter event |
+|---|---|
+| `repo` | The adopter, not the repo that holds the run. |
+| `workflow` | `nightly-mac`. |
+| `run_id` | The run in project-scaffolding: it does not resolve in the adopter's repo. Events for several adopters can share one. |
+| `run_url` | The adopter's failed job in that run (the run's page when GitHub gives the job no URL). |
+| `head_sha` | `null`: the run's commit is project-scaffolding's, not the tested adopter commit. |
+| `event`, `created_at` | The run's: `schedule` or `workflow_dispatch`, and when it was created. |
+| `conclusion` | `failure`, the job's. |
+| `failed_jobs` | The failed legs, not job names: `Unit`, `WebKit e2e`, `iOS Simulator Mobile Safari smoke`. When no failed step is a leg, every failed step's name. |
+| `excerpt`, `excerpt_source` | Both `null`. |
+| `excerpt_unavailable` | Says which repo holds the run. |
+
+The dedupe pair still holds: one event per adopter and run, so an adopter that stays red gets a new event each night. As for any repo, the first sweep that sees project-scaffolding only records, and a disabled nightly publishes nothing. A red nightly (a scaffold cause or an unknown) is one ordinary event with `repo: "project-scaffolding"`: its jobs are not split into adopter events, even when some adopters failed in it too.
 
 ### Machine events (`kind: "machine-critical"`)
 
@@ -254,6 +291,40 @@ The weekly `/learning-log` run offers up to four candidate workflow issues as on
 
 The event `id` is the dedupe key, as for every event. Readers render the event as `weekly proposals n=<k> week=<w>`, then one `[<pid8>] <repo>: <title> (<type>) -- <reason>` line per candidate; `n=-` when `candidates` is not a list. The event is subject to the 24 h TTL like every kind, so a chief that never reads it within a day leaves its ledger rows `pending`, which read `unanswered` after 14 days, never `declined`.
 
+### Reminder events (`kind: "reminder"`)
+
+A reminder the chief stored with `chief_ops.py plan remind` ([chief-plan.md](chief-plan.md#reminders)) becomes one `reminder` event when it falls due. `chief_ops.py plan fire-reminders` writes it, called by the launcher. No worker is involved: `launcher_sid`, `repo`, `number`, `agent` and `dispatch_id` are always `null`, and `excerpt` is omitted.
+
+```json
+{
+  "v": 2,
+  "id": "7a8b9c0d1e2f30415263748596a7b8c9",
+  "kind": "reminder",
+  "event": "Reminder",
+  "reminder_id": "7a8b9c0d1e2f30415263748596a7b8c9",
+  "ref": "example-app#12",
+  "note": "check the smoke result, then close it",
+  "when": "after-job:example-nightly",
+  "job_id": "example-nightly",
+  "run_id": "<the run that made it due>",
+  "outcome": "failed",
+  "launcher_sid": null,
+  "repo": null,
+  "number": null,
+  "agent": null,
+  "dispatch_id": null,
+  "ts": "2026-12-03T03:00:05Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `reminder_id` | The reminder's id in the plan. The event `id` is the same value, so it is the dedupe key: one event per reminder, and a re-publish after a crash carries the same `id`. |
+| `ref`, `note`, `when` | As stored: the issue, what to do, and the original time or `after-job:<job id>`. |
+| `job_id`, `run_id`, `outcome` | Only for an `after-job` reminder: the run that made it due and its outcome, passed through as the launcher reports it. |
+
+Readers render the event as `reminder <ref> when=<when>` (`-` for any missing field), then a `note: …` line, then `job=… run=… outcome=…` when the event names a run. The 24 h TTL applies as to every kind; a reminder whose event was dropped unread still shows in `plan remind --list` as fired.
+
 ## Pending: the counting rule
 
 A reader that only needs to know *whether there is work* (the doorbell) counts by **file name alone**. It never opens, parses or locks a file.
@@ -320,6 +391,7 @@ Everything the chief acts on comes from `inbox`, never from the ring.
 
 ## Conformance
 
+- `tests/chief_ops/test_stop_mark.py`: the session-end stamp and the stop mark through the real hook and the real `stop`: one `session-end` across the hook and a contract-following reaper stand-in (also after an ack), silence after a confirmed stop, the sweep and the claimed event it leaves, an unexpected death, unreadable marks, and an event published while a stop lands.
 - `tests/chief_ops/test_chief_mailbox.py`: the counting rule case by case (temps, dot-files, non-`.json`, directories, a leftover claim folder, fresh vs stale vs unstamped claims, the exact stale boundary, an unlistable directory being unknown), claim, ack, re-offer with an injected clock, two `inbox` readers racing (an event may be read twice, never lost), and a claimed file that cannot be read yet (an injected read failure) never being dropped.
 - `tests/harness/probe_claim_race.py` (opt-in, not in the gate): the real two-reader race, 60 events × 400 iterations. It fails if any event is lost, which is what a reader deleting a file after a failed read would cause on Windows.
 - `tests/chief_ops/test_chief_inbox.py`: the v2 writer through the real Claude, Codex and Pi adapter hooks, including every excerpt source and the `null`-with-reason case.
@@ -328,4 +400,5 @@ Everything the chief acts on comes from `inbox`, never from the ring.
 - `tests/chief_ops/test_chief_ci_failed.py`: a synthetic `ci-failed` event through the real `inbox` (the head line with the 7-character sha, the detail line, the excerpt, missing fields reading `-`), the event counted as pending by file name, claimed and acked like any kind, and v1, v2, `job-failed` and `needs-input` events rendering unchanged beside it.
 - `tests/chief_ops/test_chief_machine_critical.py`: a synthetic `machine-critical` event through the real `inbox` (head line, detail line, offender rows, missing fields reading `-`, the offender cap), the event counted as pending by file name, claimed and acked like any kind, two events of one incident collapsing to one with a single `ACK=` line that retires both, events of different incidents or without a full key staying separate, and v2 worker lines rendering unchanged beside it.
 - `tests/chief_ops/test_chief_cap_raised.py`: a synthetic `cap-raised` event through the real `inbox` (the one-line render, a non-integer bound reading `-`), the event counted as pending by file name, claimed and acked like any kind, and worker lines rendering unchanged beside it.
+- `tests/chief_ops/test_chief_reminders.py`: `plan remind` and `plan fire-reminders` over a temp plan (malformed input writing nothing, one event per due reminder however often or concurrently it is evaluated, unreadable facts reported `unknown`), and the resulting `reminder` events through the real `inbox` (ref, note, `when`, the run line, missing fields reading `-`), counted as pending by file name, claimed and acked like any kind, with v1, v2 and `cap-raised` events rendering unchanged beside them.
 - `tests/chief_ops/test_proposals.py`: the `chief_weekly_proposals` switch (off, missing and unreadable write nothing), screening (at most four candidates, public repos only, open-issue and in-batch duplicates), one `proposals` event per week through the real `inbox` (head and candidate lines), claimed and acked like any kind, and the answers ledger: a declined idea is not published again without new evidence.

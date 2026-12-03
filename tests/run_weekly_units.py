@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "_lib"))
 
 import box_lock  # noqa: E402
+from acceptance.run_env.git_config import isolated_global_config  # noqa: E402
 from acceptance.run_history.tally import Tally  # noqa: E402
 from acceptance.shared import seed_fleet_list_env  # noqa: E402
 from acceptance.weekly.units import WEEKLY_FUNCTION_UNITS, WEEKLY_SUITES  # noqa: E402
@@ -40,10 +41,12 @@ def main() -> int:
 def _run_all() -> int:
     seed_fleet_list_env()
     tally = Tally()
-    for check_fn in WEEKLY_FUNCTION_UNITS:
-        tally.run_unit(check_fn)
-    for label, test_file, _why in WEEKLY_SUITES:
-        tally.run_suite(label, test_file)
+    # Every unit's git works on a copy of the global config: none can write the user's.
+    with isolated_global_config():
+        for check_fn in WEEKLY_FUNCTION_UNITS:
+            tally.run_unit(check_fn)
+        for label, test_file, _why in WEEKLY_SUITES:
+            tally.run_suite(label, test_file)
     print()
     print(f"Total: {tally.total} | Failed: {tally.failures} | Skipped: {tally.skipped}")
     return 0 if tally.failures == 0 else 1

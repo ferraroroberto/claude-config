@@ -10,7 +10,7 @@ inputs:
   MUST self-describe via a root ``.fleet.toml``.
 * each fleet repo's root ``.fleet.toml`` — authoritative for that repo's card
   when present (overrides the residual fallback in place, so curated order holds).
-  Read from the repo's **committed default branch** (``git show <origin/HEAD>``),
+  Read from the repo's **committed default branch** (``fleet_core.committed_tree``),
   not the working tree — so the map and the drift gate are independent of whatever
   branch each repo happens to be checked out on.
 
@@ -62,10 +62,11 @@ import json
 import sys
 import tomllib
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "skills" / "_lib"))
-import git_run  # noqa: E402
 from fleet_core import (
+    committed_tree,  # noqa: E402
     fleet_contracts,  # noqa: E402
     fleet_repo_scan,  # noqa: E402
     fleet_toml,  # noqa: E402
@@ -153,22 +154,34 @@ def _default_ref(repo_dir: Path) -> str | None:
     return fleet_repo_scan.default_ref(repo_dir)
 
 
-def read_fleet_toml(repo_dir: Path) -> str | None:
+def read_fleet_toml(repo_dir: Path, reader: committed_tree.CommittedReader | None = None) -> str | None:
     """Return the ``.fleet.toml`` text committed on ``repo_dir``'s default branch.
 
-    Reads ``git show <default-ref>:.fleet.toml`` (not the working tree) so a repo
-    parked on a feature branch that predates the file still reports its real card.
+    Reads the committed default branch (not the working tree) so a repo parked on
+    a feature branch that predates the file still reports its real card.
     Returns ``None`` when the repo has no default ref or no committed ``.fleet.toml``.
     This repo's own declaration is read from its working tree (see ``OWN_REPO``).
+    A sweep passes its shared ``reader``; a lone call opens its own.
     """
     if repo_dir.resolve() == REPO_ROOT:
         own = REPO_ROOT / ".fleet.toml"
         return own.read_text(encoding="utf-8") if own.is_file() else None
-    ref = _default_ref(repo_dir)
-    if ref is None:
+    if reader is None:
+        with committed_tree.CommittedReader([repo_dir]) as lone:
+            return read_fleet_toml(repo_dir, lone)
+    commit = reader.commit(repo_dir)
+    if commit is None:
         return None
-    shown = git_run.run_git_bytes(["-C", str(repo_dir), "show", f"{ref}:.fleet.toml"])
-    return shown.stdout.decode("utf-8") if shown.returncode == 0 else None
+    shown = reader.read(commit, ".fleet.toml")
+    return None if shown is None else shown.decode("utf-8")
+
+
+def _doc_present(repo_dir: Path, reader: committed_tree.CommittedReader) -> Callable[[str], bool]:
+    """Whether an interface doc is in the repo: committed, or in the working tree for this one."""
+    if repo_dir.resolve() == REPO_ROOT:
+        return lambda doc: (repo_dir / doc).is_file()
+    commit = reader.commit(repo_dir)
+    return lambda doc: commit is not None and reader.exists(commit, doc)
 
 
 def card_from_toml(repo_name: str, meta: dict, known_repos: set[str] | None = None) -> tuple[str, dict]:
@@ -235,30 +248,30 @@ def build(residual: dict, repos: dict[str, Path], refused: list[str] | None = No
     data.pop("_adopted", None)
     fallback = {_card_repo(e) for s in LAYER_SECTION.values() for e in data.get(s, [])}
     known = set(repos)
-    for repo_name, repo_dir in sorted(repos.items()):
-        if repo_name == OWN_REPO:
-            repo_dir = REPO_ROOT
-        text = read_fleet_toml(repo_dir)
-        if text is None:
-            continue  # fallback: keep whatever the residual already has
-        try:
-            section, card = card_from_toml(repo_name, tomllib.loads(text), known)
-            if card.get("ifs"):
-                own = repo_dir.resolve() == REPO_ROOT
-                fleet_contracts.check_docs(repo_name, repo_dir, None if own else _default_ref(repo_dir), card["ifs"])
-        except REFUSALS as exc:
-            if repo_name not in fallback:
-                raise type(exc)(f"{exc} No residual fallback card to show instead.") from exc
-            if refused is not None:
-                refused.append(str(exc))
-            continue
-        bucket = data.setdefault(section, [])
-        for i, entry in enumerate(bucket):
-            if _card_repo(entry) == repo_name:
-                bucket[i] = card
-                break
-        else:
-            bucket.append(card)
+    with committed_tree.CommittedReader(repos.values()) as reader:
+        for repo_name, repo_dir in sorted(repos.items()):
+            if repo_name == OWN_REPO:
+                repo_dir = REPO_ROOT
+            text = read_fleet_toml(repo_dir, reader)
+            if text is None:
+                continue  # fallback: keep whatever the residual already has
+            try:
+                section, card = card_from_toml(repo_name, tomllib.loads(text), known)
+                if card.get("ifs"):
+                    fleet_contracts.check_docs(repo_name, _doc_present(repo_dir, reader), card["ifs"])
+            except REFUSALS as exc:
+                if repo_name not in fallback:
+                    raise type(exc)(f"{exc} No residual fallback card to show instead.") from exc
+                if refused is not None:
+                    refused.append(str(exc))
+                continue
+            bucket = data.setdefault(section, [])
+            for i, entry in enumerate(bucket):
+                if _card_repo(entry) == repo_name:
+                    bucket[i] = card
+                    break
+            else:
+                bucket.append(card)
     return data
 
 

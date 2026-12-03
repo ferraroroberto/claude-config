@@ -132,11 +132,33 @@ def webkit_cold(pw, url: str, base: str, a) -> dict:
             done = r.timing["startTime"] + r.timing["responseEnd"] - origin
             if is_api_path(p) and done <= a.boot_window_ms:
                 api_done.setdefault(p, done)
-        leg.update(status="ok", requests=len(seen), bytes=total,
-                   data_ms=round(max(api_done.values())) if api_done else None, non_get=non_get)
+        leg.update(status="ok", requests=len(seen), bytes=total, non_get=non_get,
+                   **split_data(api_done, selector_ready(leg)))
         return leg
     finally:
         browser.close()
+
+
+def selector_ready(leg: dict) -> Optional[int]:
+    """The page time the declared ready selector became visible, or None when the leg has no such moment."""
+    return leg.get("ready_ms") if leg.get("ready_by") == "selector" else None
+
+
+def split_data(api_done: dict, ready_ms: Optional[int]) -> dict:
+    """`data_ms` (boot data on screen) and the background reads that landed after it, from each API path's first landing.
+
+    An app that paints its last good data and then refreshes (playbook P6) shows data when its ready selector does;
+    a refresh landing later is reported as `background_reads`/`background_ms`, never scored as `data_ms`. A read that
+    landed by then put data on screen, and with none the screen painted saved data at `ready_ms`. With no visible
+    selector the page gives no "data shown" moment, so every boot read counts.
+    """
+    late = {p: t for p, t in api_done.items() if ready_ms is not None and t > ready_ms}
+    if not late:
+        return {"data_ms": round(max(api_done.values())) if api_done else None,
+                "background_reads": [], "background_ms": None}
+    shown = [t for p, t in api_done.items() if p not in late]
+    return {"data_ms": round(max(shown)) if shown else ready_ms,
+            "background_reads": sorted(late), "background_ms": round(max(late.values()))}
 
 
 def top_responses(net: list, keep: int = TOP_RESPONSES) -> list:
@@ -167,8 +189,13 @@ def poll_ids(rows: list) -> set:
     return polls
 
 
-def summarize_rows(rows: list, boot_window_ms: int) -> dict:
-    """A leg's boot figures from its request rows; periodic polls are counted apart as `poll_requests`/`poll_bytes`."""
+def summarize_rows(rows: list, boot_window_ms: int, ready_ms: Optional[int] = None) -> dict:
+    """A leg's boot figures from its request rows; periodic polls are counted apart as `poll_requests`/`poll_bytes`.
+
+    `ready_ms` is when the declared selector became visible (`selector_ready`); reads landing after it are
+    background reads, apart from `data_ms` (`split_data`). Row times count from the first request, the entry
+    document, which starts just after the page's time origin, so a read on the edge counts as shown.
+    """
     t0 = min((r["start"] for r in rows), default=0)
     polls = poll_ids(rows)
     boot = [r for r in rows if id(r) not in polls]
@@ -184,7 +211,7 @@ def summarize_rows(rows: list, boot_window_ms: int) -> dict:
             "api_bytes": api_bytes, "asset_bytes": sum(r["bytes"] for r in net) - api_bytes,
             "poll_requests": len(polls),
             "poll_bytes": sum(r["bytes"] for r in rows if id(r) in polls and not r["cached"]),
-            "data_ms": round(max(api_done.values())) if api_done else None,
+            **split_data(api_done, ready_ms),
             "top_responses": top_responses(net),
             "non_get": [r["method"] + " " + r["path"] for r in rows if r["method"] != "GET"]}
 
@@ -221,8 +248,8 @@ class CdpLeg:
     def _done(self, ev) -> None:
         self._row(ev).update(end=ev["timestamp"], bytes=ev.get("encodedDataLength", 0))
 
-    def summary(self, boot_window_ms: int) -> dict:
-        return summarize_rows([r for r in self.rows.values() if "start" in r], boot_window_ms)
+    def summary(self, boot_window_ms: int, ready_ms: Optional[int] = None) -> dict:
+        return summarize_rows([r for r in self.rows.values() if "start" in r], boot_window_ms, ready_ms)
 
     def api_paths(self) -> dict:
         """Every `/api/` path seen: its poll interval (median gap between requests) and whether it carried a query."""
@@ -280,7 +307,7 @@ def chromium_legs(pw, url: str, base: str, a) -> dict:
             return chromium_legs(pw, url, base, a)
         legs = {"android_cold": _finish(page, *_ready(page, a.ready_selector, a.boot_window_ms),
                                         settle_ms=a.settle_s * 1000)}
-        legs["android_cold"].update(status="ok", **cold.summary(a.boot_window_ms))
+        legs["android_cold"].update(status="ok", **cold.summary(a.boot_window_ms, selector_ready(legs["android_cold"])))
         api = cold.api_paths()
         warm_page = ctx.new_page()
         warm = CdpLeg(ctx, warm_page, ctx_base, a)
@@ -288,7 +315,7 @@ def chromium_legs(pw, url: str, base: str, a) -> dict:
         legs["android_warm"] = _finish(warm_page, *_ready(warm_page, a.ready_selector, a.boot_window_ms),
                                        settle_ms=a.boot_window_ms)
         legs["android_warm"].update(status="ok", cache="trusted" if trusted or url.startswith("http:") else "untrusted",
-                                    **warm.summary(a.boot_window_ms))
+                                    **warm.summary(a.boot_window_ms, selector_ready(legs["android_warm"])))
         legs["android_cold"]["ready_samples_ms"] = [legs["android_cold"]["ready_ms"]] + [
             _cold_sample(browser, pw, ctx_url, ctx_base, a, trusted) for _ in range(max(a.cold_samples, 1) - 1)]
         return {"legs": legs, "api": api}
@@ -305,7 +332,7 @@ def main(argv=None) -> int:
     ap.add_argument("--rtt-ms", type=float, default=80)
     ap.add_argument("--down-mbps", type=float, default=10)
     ap.add_argument("--up-mbps", type=float, default=5)
-    ap.add_argument("--settle-s", type=int, default=40)
+    ap.add_argument("--settle-s", type=int, required=True)
     ap.add_argument("--boot-window-ms", type=int, default=8000)
     ap.add_argument("--cold-samples", type=int, default=3)
     ap.add_argument("--skip-webkit", action="store_true")

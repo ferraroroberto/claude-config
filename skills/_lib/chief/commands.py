@@ -51,7 +51,17 @@ from chief.steer_delivery import (
     recent_output_window,
 )
 
-from . import compact, digest, lane_rows, launcher, mailbox, rails, say_recovery
+from . import (
+    compact,
+    digest,
+    lane_rows,
+    launcher,
+    mailbox,
+    rails,
+    say_recovery,
+    stop_mark,
+)
+from .models import CODEX_FAMILIES, DISPATCH_MODEL_ALIASES
 
 DEFAULT_TAIL = 2000
 
@@ -66,16 +76,6 @@ ESCALATE_TIMEOUT_S = 60.0
 # 41.2 s under load. A client that gives up at the 10 s
 # default leaves the server spawning anyway, and a blind retry then double-spawns.
 DISPATCH_TIMEOUT = 120.0
-
-# Short names the chief types, mapped to the launcher's provider-qualified
-# model; anything else is sent as typed. Grok Build ships one model, so the
-# alias carries no tier.
-DISPATCH_MODEL_ALIASES = {"grok": "grok:grok-4.5"}
-
-# Codex families the chief may name, version-free: the launcher's catalog
-# label (case-insensitive) picks the slug, so a new Luna release needs no edit
-# here. Only Luna: Codex on a ChatGPT account rejects the other families.
-CODEX_FAMILIES = ("luna",)
 
 # Retired names, refused rather than guessed at: the Board reads an unprefixed
 # value as a Claude tier and would 400 with an opaque `unknown model`.
@@ -355,7 +355,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
     self_sid = rails.caller_session_id()
     columns = board.get("columns") or {}
     chief_sid = rails.find_chief_session(columns)
-    managed, managed_error = _chief_managed_rows()
+    managed, managed_error = chief_managed.read_marks()
     occupancy = rails.repo_occupancy(columns, exclude_sid=self_sid, hide_chief=True, managed=managed)
     if args.json:
         print(json.dumps(occupancy, indent=2))
@@ -409,7 +409,8 @@ def cmd_owner_checks(args: argparse.Namespace) -> int:
     """Every open owner item, read from the issues' labels: the chief's only list of them."""
     result = owner_check.list_items(args.repo or None)
     for it in result["items"]:
-        print(f"{it['kind']} {it['ref']} since={it['since'] or '?'} reason={it['reason'] or '(no block)'}")
+        print(f"{it['kind']} {it['ref']} since={it['since'] or '?'} note={it['note']} "
+              f"reason={it['reason'] or '(no block)'}")
     for miss in result["unknown"]:
         print(f"UNKNOWN={miss['repo']} reason={miss['reason']}")
     print(f"OWNER_ITEMS={len(result['items'])} UNKNOWN={len(result['unknown'])}")
@@ -424,28 +425,9 @@ def _owner_check_refusal(repo: str, number: int) -> Optional[str]:
     return refusal
 
 
-def _chief_managed_rows() -> Tuple[Optional[Dict[str, Any]], str]:
-    """`(rows, error)` from the chief-managed marks (`session_id -> {"repo", ...}`): a missing file
-    is no rows (nothing dispatched yet), an unreadable one is `None` with the reason, never empty."""
-    path = chief_managed.state_file()
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return {}, ""
-    except OSError as exc:
-        return None, f"{path.name} unreadable: {exc}"
-    try:
-        rows = json.loads(text)
-    except ValueError as exc:
-        return None, f"{path.name} is not JSON: {exc}"
-    if not isinstance(rows, dict):
-        return None, f"{path.name} is not a mapping"
-    return rows, ""
-
-
 def _chief_managed_sids() -> Tuple[Optional[Set[str]], str]:
-    """`(sids, error)` from the chief-managed marks, with `_chief_managed_rows`' error semantics."""
-    rows, error = _chief_managed_rows()
+    """`(sids, error)` from the chief-managed marks, with `chief_managed.read_marks`' error semantics."""
+    rows, error = chief_managed.read_marks()
     return (None if rows is None else set(rows)), error
 
 
@@ -453,7 +435,9 @@ def _worker_cap_inputs(chief_settings: Dict[str, Any]) -> Tuple[int, Optional[Se
     """`(cap, managed_sids, scope_error)` from the launcher's chief settings: the cap, the session
     ids the cap counts (`None` counts every live session), and why the scope is unconfirmed."""
     raw_cap = chief_settings.get("worker_cap")
-    cap = int(raw_cap) if raw_cap is not None else rails.DEFAULT_WORKER_CAP
+    cap = rails.read_worker_cap(raw_cap)
+    if cap is None:
+        return rails.DEFAULT_WORKER_CAP, None, f"worker_cap {raw_cap!r} is not a whole number"
     scope, error = rails.resolve_cap_scope(chief_settings.get("worker_cap_scope"))
     if scope != "chief":
         return cap, None, error or ""
@@ -482,6 +466,40 @@ def _unconfirmed_dispatch_text(repo: str, number: int, reason: str) -> str:
     )
 
 
+def _dispatch_rail_refusal(args: argparse.Namespace) -> Optional[str]:
+    """Why the rails refuse this dispatch (sessions unread, cap scope, managed marks, repo, cap, yolo,
+    owner check), read from the live Board and settings; None to proceed."""
+    board = launcher._request(args.base_url, "/api/board")
+    unread = digest.source_unavailable(board, "live_sessions")
+    if unread is not None:
+        # An unread session list arrives as no live cards, which would count as 0 lanes and a free repo.
+        return f"sessions not read: {unread}; live lanes and repo occupancy are unknown, retry"
+    columns = board.get("columns") or {}
+    settings = launcher._request(args.base_url, "/api/board/chief/settings")
+    worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})
+    if scope_error:
+        # What the cap counts is unknown: refuse rather than count either way.
+        return f"worker cap scope not confirmed: {scope_error}"
+
+    # A lane can leave its repo's folder, so occupancy needs the repo recorded at dispatch; an
+    # unreadable record cannot be read as "the repo is free".
+    managed_rows, managed_error = chief_managed.read_marks()
+    if managed_rows is None:
+        return f"chief-managed state not confirmed: {managed_error}"
+
+    self_sid = rails.caller_session_id()
+    return rails.refuse_dispatch(
+        args.repo,
+        args.mode,
+        rails.repo_occupancy(columns, exclude_sid=self_sid, managed=managed_rows),
+        rails.alive_worker_count(columns, exclude_sid=self_sid, managed_sids=managed_sids),
+        worker_cap,
+        args.yolo_confirmed,
+        owner_asked=args.owner_asked,
+        chief_lanes=rails.chief_lanes_in_flight(columns, managed_rows, self_sid, state_rows.utc_now()),
+    ) or _owner_check_refusal(args.repo, args.number)
+
+
 def cmd_dispatch(args: argparse.Namespace) -> int:
     brief = None
     if args.brief_file is not None:
@@ -501,31 +519,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             print(f"REFUSED={exc}")
             return 1
 
-    board = launcher._request(args.base_url, "/api/board")
-    columns = board.get("columns") or {}
-    settings = launcher._request(args.base_url, "/api/board/chief/settings")
-    worker_cap, managed_sids, scope_error = _worker_cap_inputs(settings.get("settings") or {})
-    if scope_error:
-        # What the cap counts is unknown: refuse rather than count either way.
-        print(f"REFUSED=worker cap scope not confirmed: {scope_error}")
-        return 1
-
-    # A lane can leave its repo's folder, so occupancy needs the repo recorded at dispatch; an
-    # unreadable record cannot be read as "the repo is free".
-    managed_rows, managed_error = _chief_managed_rows()
-    if managed_rows is None:
-        print(f"REFUSED=chief-managed state not confirmed: {managed_error}")
-        return 1
-
-    self_sid = rails.caller_session_id()
-    reason = rails.refuse_dispatch(
-        args.repo,
-        args.mode,
-        rails.repo_occupancy(columns, exclude_sid=self_sid, managed=managed_rows),
-        rails.alive_worker_count(columns, exclude_sid=self_sid, managed_sids=managed_sids),
-        worker_cap,
-        args.yolo_confirmed,
-    ) or _owner_check_refusal(args.repo, args.number)
+    reason = _dispatch_rail_refusal(args)
     if reason is not None:
         print(f"REFUSED={reason}")
         return 1
@@ -757,7 +751,8 @@ def cmd_stop(args: argparse.Namespace) -> int:
     else:
         print(f"STOPPED sid={resolved_sid} mode={mode}")
         rc = 0
-    if rc == 0:  # only a confirmed stop retires the lane; UNCONFIRMED / STILL_LIVE keep the row
+    if rc == 0:  # only a confirmed stop marks and retires; UNCONFIRMED / STILL_LIVE keep the events and the row
+        print(stop_mark.apply(mailbox.chief_inbox_dir(), resolved_sid))
         _retire_plan_lane(args, resolved_sid)
     return rc
 
@@ -766,7 +761,7 @@ def _retire_plan_lane(args: argparse.Namespace, sid: str) -> None:
     """Print the `PLAN_LANE=` line for the stopped session. The stop already happened, so a plan
     that cannot be read or written is reported as `unknown` and never changes the exit code."""
     plan_path = Path(args.plan_file) if getattr(args, "plan_file", None) else chief_plan.plan_file()
-    managed, _ = _chief_managed_rows()
+    managed, _ = chief_managed.read_marks()
 
     def read_columns() -> Optional[Dict[str, Any]]:
         try:
@@ -870,8 +865,10 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         # An unreadable board is an unestablished fact, not an empty one: every
         # removable verdict degrades to `unknown`.
         print(f"NOTE: board unreadable ({exc}); removable verdicts are unknown", file=sys.stderr)
-    markers = state_rows.read_rows(active_issue.state_file())
-    managed = state_rows.read_rows(chief_managed.state_file())
+    markers, markers_error = state_rows.read_rows_checked(active_issue.state_file())
+    managed, managed_error = chief_managed.read_marks()
+    for error in filter(None, (markers_error, managed_error)):
+        print(f"NOTE: {error}; removable verdicts are unknown", file=sys.stderr)
     findings = chief_sweep.scan(
         root,
         dirs=None if cards is None else chief_sweep.live_dirs(cards),

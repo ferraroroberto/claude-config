@@ -180,7 +180,8 @@ MEASURE_JS_CORE = r"""
   // the style is of the rendered text. Whether two styles of one class clash across the run is evaluate.py's call
   // (TYPE-06). A label with a hyphen or other identifier character is data or a name, not a casing choice,
   // and is not recorded, nor is a label with a digit or a control made of several text elements; a brand-cased word
-  // inside a label (iPhone, PDF) is skipped when judging the rest. Text inside an element carrying
+  // inside a label (iPhone, PDF) is skipped when judging the rest, except that an acronym or brand opening the label
+  // on a capital (PRs, API) is the label's capital first letter. Text inside an element carrying
   // `data-user-content`, or under one, is the user's own words and no casing choice of the app, so it is not read:
   // a button holding only such text records nothing. The marker exempts casing alone.
   section('casing', () => {
@@ -200,8 +201,9 @@ MEASURE_JS_CORE = r"""
       if (ws.join('').replace(/[^\p{L}]/gu, '').length < 2) return null;
       if (!ws.some(w => /\p{Ll}/u.test(w))) return 'upper';
       const plain = ws.filter(w => PLAIN.test(w)); if (!plain.length) return null;
-      if (/^\p{Ll}/u.test(plain[0])) return 'lower';
-      const rest = plain.slice(1).filter(w => !MINOR.has(w.toLowerCase()));
+      const capitalFirst = !PLAIN.test(ws[0]) && /^\p{Lu}/u.test(ws[0]);
+      if (!capitalFirst && /^\p{Ll}/u.test(plain[0])) return 'lower';
+      const rest = (capitalFirst ? plain : plain.slice(1)).filter(w => !MINOR.has(w.toLowerCase()));
       if (!rest.length) return 'capitalised';
       return rest.every(w => /^\p{Lu}/u.test(w)) ? 'title' : 'sentence'; };
     const rendered = (text, tt) => tt === 'uppercase' ? text.toUpperCase() : tt === 'lowercase' ? text.toLowerCase()
@@ -324,7 +326,7 @@ MEASURE_JS_CORE = r"""
     // img alt or svg title, or screen-reader-only text. It has a label beside it when it sits in a <label> with text, or
     // its previous or next sibling is a bare text node or a non-interactive element showing text: a neighbouring
     // button or link is another control, not this one's label. Whether the name is a conventional glyph's is
-    // evaluate.py's call (COMP-09), which also reads the sprite glyph (the <use> id) a mapped row verb must carry (#1428).
+    // evaluate.py's call (COMP-09), which also reads the sprite glyph (the <use> id) a mapped verb must carry (#1428).
     // A control with no name at all is A11Y-01's.
     const ICON_ONLY = 'button, [role=button], a[href]';
     const CONTROLS = ICON_ONLY + ', input, select, textarea';
@@ -335,7 +337,17 @@ MEASURE_JS_CORE = r"""
       const g = el.querySelector('img[alt], svg[aria-label], svg title');
       return (el.getAttribute('aria-label') || lb || el.getAttribute('title') || (g && (g.getAttribute('alt') || g.getAttribute('aria-label') || g.textContent)) || el.textContent || '').replace(/\s+/g, ' ').trim(); };
     const iconOnly = q(ICON_ONLY).filter(el => visible(el) && el.querySelector('svg, img') && !textShown(el));
-    const unlabelled = iconOnly.filter(el => { const lab = el.closest('label');
+    // A segment of a segmented control is labelled by its accessible name alone: it sits in a tablist other than the
+    // primary one, a radiogroup or `.segmented`, or in a role=group of 2 to segmentedMax aria-pressed buttons with
+    // exactly one pressed. A lone toggle, or a group of independent toggles at rest, is no segment.
+    const oneChoice = (g) => { const bs = [...g.querySelectorAll('button, [role=button]')].filter(visible);
+      return bs.length >= 2 && bs.length <= params.segmentedMax && bs.every(b => b.hasAttribute('aria-pressed'))
+        && bs.filter(b => b.getAttribute('aria-pressed') === 'true').length === 1; };
+    const isSegment = (el) => { const seg = el.closest('[role=tablist], [role=radiogroup], .segmented');
+      if (seg && seg !== primary) return true;
+      const g = el.closest('[role=group]'); return !!g && el.hasAttribute('aria-pressed') && oneChoice(g); };
+    const unlabelled = iconOnly.filter(el => { if (isSegment(el) && nameOf(el)) return false;
+      const lab = el.closest('label');
       if (lab && [...lab.childNodes].some(n => n !== el && aloneText(n))) return false;
       return !aloneText(el.previousSibling) && !aloneText(el.nextSibling); })
       .map(el => { const u = el.querySelector('svg use'); const ref = u ? (u.getAttribute('href') || u.getAttribute('xlink:href') || '') : '';

@@ -40,7 +40,7 @@ from fleet_core import fleet_repo_scan
 from fleet_core.hooks_state import state_dir
 from fleet_core.state_rows import iso_z, state_lock, utc_now, write_rows
 
-from . import launcher
+from . import launcher, switches
 
 LEDGER_FILENAME = "chief-job-heal.json"
 SWITCH_KEY = "chief_job_self_heal"
@@ -56,27 +56,17 @@ REPEAT_THRESHOLD = 2
 # one allowed re-run: the launcher may have started it.
 RERUN_IN_FLIGHT = "in-flight"
 
+# One PR lookup and one local ancestry test: bounds so a stalled call cannot hang an
+# unattended heal. Neither is measured.
+GH_TIMEOUT_S = 30
+GIT_TIMEOUT_S = 30
+
 _REF = re.compile(r"^([A-Za-z0-9_.-]+)#([0-9]+)$")
 _RUN_OUTCOMES = {"success": "success", "failed": "failed"}
 _PENDING_STATUSES = frozenset({"running", "pending", "queued"})
 
 
 # ---- pure decisions -----------------------------------------------------------
-
-def heal_switch(reply: Any) -> Optional[str]:
-    """None when self-heal is on, else the `HEAL=off` line. Unknown is never on."""
-    settings = reply.get("settings") if isinstance(reply, dict) else None
-    if not isinstance(settings, dict):
-        return "HEAL=off reason=settings-unreadable"
-    if SWITCH_KEY not in settings:
-        return "HEAL=off reason=setting-missing"
-    value = settings[SWITCH_KEY]
-    if value is True:
-        return None
-    if value is False:
-        return "HEAL=off reason=switch-off"
-    return f"HEAL=off reason=setting-not-boolean value={json.dumps(value)}"
-
 
 def parse_ref(ref: str) -> Optional[Tuple[str, int]]:
     match = _REF.match(ref or "")
@@ -142,7 +132,7 @@ def fetch_pr_merge(repo: str, number: int) -> Tuple[Optional[str], str]:
     res = git_run.run_gh(
         ["pr", "view", str(number), "--repo", f"{launcher.DEFAULT_OWNER}/{repo}",
          "--json", "state,mergeCommit"],
-        timeout=30, stdin=subprocess.DEVNULL,
+        timeout=GH_TIMEOUT_S, stdin=subprocess.DEVNULL,
     )
     if res.returncode != 0:
         return None, f"unknown: gh exit {res.returncode}"
@@ -166,7 +156,7 @@ def primary_checkout(repo: str) -> Optional[Path]:
 
 def fix_is_live(checkout: Path, sha: str) -> Tuple[Optional[bool], str]:
     """Is `sha` an ancestor of (or equal to) the checkout's `HEAD`? `(None, why)` when git cannot say."""
-    res = git_run.run_git(["-C", str(checkout), "merge-base", "--is-ancestor", sha, "HEAD"], timeout=30)
+    res = git_run.run_git(["-C", str(checkout), "merge-base", "--is-ancestor", sha, "HEAD"], timeout=GIT_TIMEOUT_S)
     if res.returncode == 0:
         return True, ""
     if res.returncode == 1:
@@ -214,11 +204,7 @@ def _entry_line(entry: Dict[str, Any]) -> str:
 
 def _switch_off(args: argparse.Namespace) -> Optional[str]:
     """The `HEAL=off` line, or None when the switch reads on right now."""
-    try:
-        reply = launcher._request(args.base_url, "/api/board/chief/settings")
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        return f"HEAL=off reason=settings-unreadable ({exc})"
-    return heal_switch(reply)
+    return switches.read_switch(args.base_url, SWITCH_KEY, "HEAL")[1]
 
 
 def _record(args: argparse.Namespace, entries: List[Dict[str, Any]]) -> List[str]:

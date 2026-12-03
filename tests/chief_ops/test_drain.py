@@ -23,7 +23,7 @@ from _suite import _h, _session_card, check, co  # noqa: E402
 
 # isort: split
 import chief_plan  # noqa: E402
-from chief import drain  # noqa: E402
+from chief import brief_rules, drain, switches  # noqa: E402
 
 _TMP = Path(tempfile.mkdtemp(prefix="chief_drain_"))
 _TOML = _TMP / "projects.toml"
@@ -52,14 +52,18 @@ def _issue(repo, number, kind="design-drift", labels=(), title="findings", findi
 
 # ---- the switch ----------------------------------------------------------------
 
-check(drain.drain_switch({"settings": {"auto_drain": True}}) is None, "auto_drain true is on")
-check(drain.drain_switch({"settings": {"auto_drain": False}}) == "DRAIN=off reason=switch-off",
+def _switch(reply):
+    return switches.settings_switch(reply, drain.SWITCH_KEY, "DRAIN")
+
+
+check(_switch({"settings": {"auto_drain": True}}) is None, "auto_drain true is on")
+check(_switch({"settings": {"auto_drain": False}}) == "DRAIN=off reason=switch-off",
       "auto_drain false is off")
-check(drain.drain_switch({"settings": {"worker_cap": 3}}) == "DRAIN=off reason=setting-missing",
+check(_switch({"settings": {"worker_cap": 3}}) == "DRAIN=off reason=setting-missing",
       "a missing auto_drain key reads as off with its own reason")
-check((drain.drain_switch({"settings": {"auto_drain": "yes"}}) or "").startswith(
+check((_switch({"settings": {"auto_drain": "yes"}}) or "").startswith(
       "DRAIN=off reason=setting-not-boolean"), "a non-boolean auto_drain is never on")
-check(drain.drain_switch(["not", "a", "dict"]) == "DRAIN=off reason=settings-unreadable",
+check(_switch(["not", "a", "dict"]) == "DRAIN=off reason=settings-unreadable",
       "an unreadable settings reply is off")
 
 
@@ -187,7 +191,8 @@ class FakeLauncher:
             self.board_reads += 1
             if self.board_reads == 2:
                 self.cards.extend(self.late_cards)
-            return {"columns": {"claude_turn": list(self.cards), "your_turn": []}}
+            return {"columns": {"claude_turn": list(self.cards), "your_turn": []},
+                    "live_sessions": {"available": True}}
         if path == "/api/jobs":
             return {"jobs": []}
         if path == "/api/board/issues/start":
@@ -344,7 +349,8 @@ _early = chief_plan.empty_plan()
 chief_plan.add_item(_early, "app-a#1", "audit row earlier")
 _ledger.parent.mkdir(parents=True, exist_ok=True)
 _ledger.write_text(json.dumps({"version": 1, "refs": {"app-a#1": {"kind": "design-drift"}}}), encoding="utf-8")
-rc, out, plan_path, _ = _run(FakeLauncher({"auto_drain": True}, cap=0), [_issue("app-a", 1), _red_issue], plan=_early)
+rc, out, plan_path, _ = _run(FakeLauncher({"auto_drain": True}, cards=[_busy_card], cap=1), [_issue("app-a", 1), _red_issue],
+                             plan=_early)
 check([f"{r['repo']}{r['ref']}" for r in chief_plan.load(plan_path)["queue"]] == ["app-b#2", "app-a#1"],
       "a red-main row found on a later turn is queued ahead of audit rows already waiting")
 
@@ -579,8 +585,17 @@ check(not _idle_lines(out), "a drain that is switched off reports no idle slots"
 
 # ---- slots-idle: the Stop hook's read ------------------------------------------------
 
+class _BoardDown(FakeLauncher):
+    def request(self, base_url, path, method="GET", body=None, timeout=10.0):
+        if path == "/api/board":
+            raise urllib.error.URLError("refused")
+        return super().request(base_url, path, method, body, timeout)
+
+
 class _NoLauncher(FakeLauncher):
     def request(self, base_url, path, method="GET", body=None, timeout=10.0):
+        if path == "/api/board/chief/settings":
+            return super().request(base_url, path, method, body, timeout)
         raise AssertionError(f"slots-idle read the launcher ({path}) although a fresh result exists")
 
 
@@ -615,7 +630,7 @@ def _ask_plan(ask_id):
 
 rc, lines, _ = _slots(_NoLauncher({}), last=(30, "SLOTS_IDLE=2 reason=no-eligible-rows"))
 check(rc == 0 and lines == ["SLOTS_IDLE=2 reason=no-eligible-rows"],
-      f"a drain result under two minutes old is read back without asking the launcher (got {lines})")
+      f"a drain result under two minutes old is read back without reading the board (got {lines})")
 rc, lines, _ = _slots(FakeLauncher({"auto_drain": True}, cards=[_busy_card]), last=(300, "SLOTS_IDLE=0"))
 check(lines == ["SLOTS_IDLE=2 reason=no-eligible-rows"], f"a stale result is re-checked live (got {lines})")
 rc, lines, _ = _slots(FakeLauncher({"auto_drain": True}, cards=[_busy_card]))
@@ -644,6 +659,36 @@ rc, lines, _ = _slots(FakeLauncher({"auto_drain": True}, cards=[_busy_card]), pl
 check(lines == ["SLOTS_IDLE=2 reason=no-eligible-rows"], f"another open ask does not cover them (got {lines})")
 rc, lines, _ = _slots(FakeLauncher({"auto_drain": True}, cards=[_busy_card], cap=1), plan=_ask_plan("slots-idle"))
 check(lines == ["SLOTS_IDLE=0"], "a full cap prints no cover line")
+
+# ---- worker cap 0: ad-hoc mode -------------------------------------------------------
+
+# Drain neither queues nor dispatches, and says so with its own line instead of a SLOTS_IDLE one.
+_reset()
+fake = FakeLauncher({"auto_drain": True}, cap=0)
+rc, out, plan_path, fetched = _run(fake, _four, plan=_hand_plan(("app-a#9", {"brief": _brief})))
+check(rc == 0 and out.splitlines()[-1] == "DRAIN=cap-zero" and "SLOTS_IDLE" not in out,
+      f"cap 0 prints DRAIN=cap-zero and never SLOTS_IDLE (got {out!r})")
+check(not fetched and not fake.posted and not _ledger.exists() and not _last.exists()
+      and [r["ref"] for r in chief_plan.load(plan_path)["queue"]] == ["#9"],
+      "cap 0 fetches, queues, records and dispatches nothing")
+fake, out, doc = _hand(_hand_plan(extra=[lambda d: chief_plan.set_lane(d, "app-b", "building", item="#2",
+                                                                       session="gone0000")]),
+                       settings={"worker_cap": 0})
+check("PLAN_LANE_STALE=app-b session=gone0000" in out and "DRAIN=cap-zero" in out,
+      f"cap 0 still reports a stale lane (got {out!r})")
+for _bad_cap in ("many", False):
+    fake, out, doc = _hand(chief_plan.empty_plan(), settings={"worker_cap": _bad_cap})
+    check("cap-zero" not in out and _idle_lines(out) == ["SLOTS_IDLE=unknown reason=cap-unreadable"],
+          f"worker_cap {_bad_cap!r} is unknown, never read as 0 (got {out!r})")
+
+# The Stop hook's read: no idle slots at cap 0, whatever else cannot be read, and a line recorded
+# before the cap was saved as 0 is not replayed.
+rc, lines, _ = _slots(FakeLauncher({"auto_drain": True, "worker_cap_scope": "bogus"}, cap=0))
+check(lines == ["SLOTS_IDLE=0"], f"cap 0 with an unreadable scope holds nothing (got {lines})")
+rc, lines, _ = _slots(_BoardDown({"auto_drain": True}, cap=0))
+check(lines == ["SLOTS_IDLE=0"], f"cap 0 with an unreadable board holds nothing (got {lines})")
+rc, lines, _ = _slots(FakeLauncher({"auto_drain": True}, cap=0), last=(30, "SLOTS_IDLE=2 reason=no-eligible-rows"))
+check(lines == ["SLOTS_IDLE=0"], f"a fresh pre-cap-0 result does not hold the turn (got {lines})")
 
 # ---- an owned (auto-drained) row's own brief --------------------------------------------
 
@@ -700,18 +745,32 @@ check("PLAN_LANE_STALE=app-b session=gone0000" in out and "PLAN_LANE_STALE=app-a
       f"drain: reports the stale lane, leaves the live one, and does not edit the plan (got {out!r})")
 
 
-class _BoardDown(FakeLauncher):
-    def request(self, base_url, path, method="GET", body=None, timeout=10.0):
-        if path == "/api/board":
-            raise urllib.error.URLError("refused")
-        return super().request(base_url, path, method, body, timeout)
-
-
 _reset()
 rc, out, _plan_path, _ = _run(_BoardDown({"auto_drain": True}), [], plan=plan)
 check(rc == 1 and "PLAN_LANE_STALE=unknown reason=board-unreadable" in out and "DRAIN=unknown" in out
       and "PLAN_LANE_STALE=app" not in out,
       f"drain: an unreadable board is unknown, never a clean lane list (got {out!r})")
+
+# A drained lane's brief is built from the standard dispatch brief, never a second copy (fleet-config#2266).
+_standard = brief_rules.DISPATCH_BRIEF.read_text(encoding="utf-8")
+_rules = brief_rules.worker_rules(_standard)
+_built = drain.write_brief("app-a#1", "design-drift").read_text(encoding="utf-8")
+check(len(_rules) == 6 and not any("occupancy" in r or "For the chief" in r for r in _rules),
+      f"the standard brief yields its six worker rules, the chief-only ones left out (got {_rules!r})")
+check(all(f"\n{n}. {rule}\n" in _built for n, rule in enumerate(_rules, start=1))
+      and brief_rules.channel_declaration(_standard) in _built and "__" not in _built.split("## This run")[0],
+      "the drain brief carries every standard rule and the channel declaration verbatim")
+
+
+def _copied(template, standard):
+    """Standard-rule openings a template holds as its own text."""
+    flat = " ".join(template.split())
+    return [r[:40] for r in brief_rules.worker_rules(standard) if r.strip("*")[:30] in flat]
+
+
+check(_copied(drain.BRIEF_TEMPLATE.read_text(encoding="utf-8"), _standard) == [],
+      "drain_brief.md holds no copy of its own of any standard rule")
+
 
 # The subcommands are wired into chief_ops.
 check(co.cli.build_parser("x").parse_args(["drain", "--dry-run"]).func is drain.cmd_drain,

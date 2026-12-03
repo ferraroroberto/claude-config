@@ -38,6 +38,11 @@ In parallel:
   change being filed interacts with the code.
 - `gh label list` — compare against the canonical type set in step 7; any
   missing label gets created there.
+- Names — write the raw input verbatim to a temp file and run
+  `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/glossary_check/cli.py --repo . --text-file <file>`.
+  Read the `FLEET_GLOSSARY=` and `REPO_GLOSSARY=` files it prints. For each
+  `AVOIDED=` line, tell the user the word and the `USE=` term. `GLOSSARY=unknown`
+  → say the words were not checked, and continue.
 
 Do **not** scan past issues for "house style" — step 6 is the only source of
 truth; reading prior issues adds noise and drifts toward whatever was filed
@@ -77,6 +82,10 @@ about anything research already answered.
 Write it the way a senior developer would — proportionate, no over-engineering,
 no padding.
 
+- **Names:** title and body use the glossaries' terms. Run the step 1 command on
+  the draft, title included, and replace each flagged word with its `USE=` term;
+  a word the issue quotes because it is about that word stays. This skill never
+  edits a glossary.
 - **Title:** `<Area>: <concise description>` — e.g.
   `Coding tab: rename a running session from the app`,
   `audio/transcribe: handle empty whisper response`. Lowercase verb after the
@@ -99,6 +108,10 @@ no padding.
     any prose; added instruction text states why no mechanism can do it.
   - **Owner validation** — every issue, one line:
     `**Owner validation:** required|none — <why>; try: <what Roberto does>`.
+    When `required`, add directly under it `- run: <where>: <exact command, URL or screen>`
+    (one per step) and `- expect: <what success looks like>`; `classify` prints `ASK=` while
+    they are missing and refuses (exit 2) a vague one. A command that does not exist yet is
+    left for `/issue-finish`, never invented.
     The verdict is the helper's, never yours: write the draft to a temp file and run
     `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/owner_check/cli.py classify --body-file <draft> --title "<title>" --label <type>`;
     copy its `OWNER_CHECK=` verdict and `REASON=` lines into the why, and write
@@ -118,6 +131,8 @@ no padding.
     baseline yet keeps its device check until it adopts one.
   - **How to verify** — the concrete steps/commands that prove the acceptance
     criteria hold, when they aren't self-evident from the checklist alone.
+  - **Decision log** — dated bullets for decisions already settled with the
+    owner, with any proposed glossary entry under its decision.
   - **Out of scope** — only if needed to head off scope creep.
   - **Constraints worth knowing** — non-obvious limits, conventions, or
     gotchas a cold implementer needs to not violate.

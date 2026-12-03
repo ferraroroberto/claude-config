@@ -61,6 +61,11 @@ _REGEN_HINT = (
 )
 
 
+def _fleet_root() -> Path:
+    """Where the sibling checkouts live: beside this one."""
+    return REPO.parent
+
+
 def _fleet_toml_check() -> Tuple[int, int, int]:
     """Per-repo `.fleet.toml` aggregation is fresh and can't silently go stale.
 
@@ -137,7 +142,9 @@ def _fleet_toml_check() -> Tuple[int, int, int]:
     residual = bd.load_residual()
     repos = bd.fleet_repos(projects_toml)
     adopted = residual.get("_adopted", [])
-    missing = [r for r in adopted if r not in repos or bd.read_fleet_toml(repos[r]) is None]
+    with bd.committed_tree.CommittedReader(repos.values()) as reader:
+        declared = {name: bd.read_fleet_toml(repo_dir, reader) for name, repo_dir in sorted(repos.items())}
+    missing = [r for r in adopted if declared.get(r) is None]
     check.advisory(
         f"fleet_toml: every adopted repo still has a .fleet.toml (missing: {sorted(missing) or 'none'})",
         not missing,
@@ -145,8 +152,7 @@ def _fleet_toml_check() -> Tuple[int, int, int]:
     )
 
     invalid = []
-    for name, repo_dir in sorted(repos.items()):
-        text = bd.read_fleet_toml(repo_dir)
+    for name, text in declared.items():
         if text is None:
             continue
         try:
@@ -212,7 +218,7 @@ def _description_cap_check() -> Tuple[int, int]:
     long_toml = f'layer = "working-pipe"\nicon = "📄"\ndescription = "{"x" * (cap + 1)}"\n'
     residual = {"pipe": [{"ic": "📄", "nm": "ghost-repo", "ds": "short fallback"}]}
     real_read = bd.read_fleet_toml
-    bd.read_fleet_toml = lambda _repo_dir: long_toml
+    bd.read_fleet_toml = lambda _repo_dir, _reader=None: long_toml
     try:
         refused: list = []
         built = bd.build(residual, {"ghost-repo": REPO}, refused)
@@ -319,7 +325,7 @@ def _fleet_membership_drift_check() -> Tuple[int, int, int]:
     scan = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scan)  # type: ignore[union-attr]
 
-    root = REPO.parent  # E:/automation — the fleet lives beside this checkout
+    root = _fleet_root()
     on_disk = {d.name for d in scan.iter_fleet_repos(root, include_ignored=True)}
     if not on_disk:
         print(f"SKIP  fleet_membership: no fleet repos found beside this checkout in {root} (skipped)")
@@ -362,8 +368,8 @@ def _fleet_gate_check() -> Tuple[int, int, int]:
     sys.modules[spec.name] = gate  # @dataclass resolves its module through sys.modules
     spec.loader.exec_module(gate)  # type: ignore[union-attr]
 
-    root = REPO.parent  # the fleet lives beside this checkout
-    survey =gate.survey(root, gate_projects_toml())
+    root = _fleet_root()
+    survey = gate.survey(root, gate_projects_toml())
     print(gate.format_report(survey))
 
     check = _Checker()

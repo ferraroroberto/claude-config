@@ -13,6 +13,7 @@ Run: `E:/automation/fleet-config/.venv/Scripts/python.exe tests/chief_ops/test_c
 
 from __future__ import annotations
 
+import _winapi
 import contextlib
 import io
 import os
@@ -127,7 +128,11 @@ def sweep(dirs=(), markers=None, session_ids=frozenset(), pid_probe=lambda _p: F
         session_ids=session_ids, pr_lookup=pr_lookup, host="box", pid_probe=pid_probe, managed=managed,
         processes=None if processes is None else list(processes), spellings=spellings,
     )
+    LISTED.append(len(found))
     return {f.name: f for f in found}
+
+
+LISTED = []
 
 
 def cls(found, n):
@@ -138,7 +143,9 @@ def cls(found, n):
 
 found = sweep(dirs=[wt7 / "sub"], pid_probe=lambda _p: True)
 check("not-a-worktree" not in found and "work" not in found and "upstream" not in found,
-      "scan: only <repo>-wt-<N> folders are classified")
+      "scan: neither a primary nor an unregistered other folder is classified")
+check(LISTED[-1] == len(found) == 14,
+      f"scan: a worktree found both by folder name and by registration is listed once ({sorted(found)})")
 check(cls(found, 1) == cs.FINISHED and "nothing beyond origin/main" in found["work-wt-1"].evidence,
       "finished: a clean worktree with no commits beyond origin/main")
 check(cls(found, 2) == cs.FINISHED and "pr=#52 merged" in found["work-wt-2"].evidence
@@ -162,19 +169,25 @@ check(cls(found, 11) == cs.IN_USE and "work#11" in found["work-wt-11"].evidence,
 check(cls(found, 12) == cs.HAS_WORK and "pr=none" in found["work-wt-12"].evidence,
       "has-work: commits with no PR at all")
 
-dead = sweep(markers=LIVE_MARKER, pid_probe=lambda _p: False)
-check(cls(dead, 11) == cs.FINISHED, "finished: a marker whose owner is dead no longer holds the worktree")
-unknown_owner = sweep(markers={"work#11": {"owner_host": "elsewhere", "owner_pid": 1}})
-check(cls(unknown_owner, 11) == cs.UNKNOWN, "unknown: a marker owner on another host cannot be called dead")
+def single(path, markers=LIVE_MARKER, session_ids=frozenset(), pid_probe=lambda _p: False):
+    """One folder under `sweep`'s lookups, so these checks do not rescan every worktree."""
+    return cs.classify_worktree(path, dirs=[], markers=markers, session_ids=session_ids, processes=[],
+                                pr_lookup=pr_lookup, host="box", pid_probe=pid_probe, managed=MANAGED)
+
+
+check(single(wt11).cls == cs.FINISHED, "finished: a marker whose owner is dead no longer holds the worktree")
+unknown_owner = single(wt11, markers={"work#11": {"owner_host": "elsewhere", "owner_pid": 1}})
+check(unknown_owner.cls == cs.UNKNOWN, "unknown: a marker owner on another host cannot be called dead")
 
 check(cls(found, 13) == cs.IN_USE and "younger than 10 min" in found["work-wt-13"].evidence,
       "in-use: a tree younger than the grace period is never finished, marker or not")
 check(cls(found, 14) == cs.FINISHED,
       "finished: a chief-managed row whose session is not live does not hold the tree")
-live_lane = sweep(session_ids=frozenset({"lane14"}), pid_probe=lambda _p: True)
-check(cls(live_lane, 14) == cs.IN_USE and "live session lane14" in live_lane["work-wt-14"].evidence,
+live_lane = single(wt14, session_ids=frozenset({"lane14"}), pid_probe=lambda _p: True)
+check(live_lane.cls == cs.IN_USE and "live session lane14" in live_lane.evidence,
       "in-use: a live chief-managed session for the tree's repo#N holds it without a marker")
-check(cls(sweep(session_ids=frozenset({"lane14"}), managed={"lane14": {"repo": "work", "number": 15}}), 14) == cs.FINISHED,
+check(cs.classify_worktree(wt14, dirs=[], markers={}, session_ids={"lane14"}, processes=[], pr_lookup=pr_lookup,
+                           managed={"lane14": {"repo": "work", "number": 15}}).cls == cs.FINISHED,
       "finished: a live chief-managed session on a different issue does not hold the tree")
 check(cs.classify_worktree(wt13, dirs=[], markers={}, session_ids=set(), processes=[], pr_lookup=pr_lookup,
                          grace_s=0).cls == cs.FINISHED,
@@ -336,7 +349,116 @@ try:
     check(code == 0 and (solo / "work-wt-22").exists() and "unknown      work-wt-22" in out.getvalue()
           and "process list not established" in out.getvalue(),
           "CLI: with the process list unreadable --apply removes nothing and says unknown")
+
+    cs.process_table = lambda: []
+    for state_path in (co.commands.active_issue.state_file(), co.commands.chief_managed.state_file()):
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        before = state_path.read_bytes() if state_path.exists() else None
+        state_path.write_text("{truncated", encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = co.main(["sweep", "--root", str(solo), "--apply"])
+        check(code == 0 and (solo / "work-wt-22").exists() and "unknown      work-wt-22" in out.getvalue()
+              and f"{state_path.name} is not JSON" in err.getvalue(),
+              f"CLI: with {state_path.name} corrupt --apply removes nothing, says unknown and names the file")
+        if before is None:
+            state_path.unlink()
+        else:
+            state_path.write_bytes(before)
 finally:
     co.launcher._request, cs.process_table = saved_request, saved_table
+
+# ---- squash-merged, branch deleted (fleet-config#2278) --------------------------
+# Last, because it moves the fixture's origin/main: the squash commit carries
+# wt12's tree under a new SHA, and each lane is left on its own commits. wt12,
+# wt3 and wt5 are the survivors of `--apply` above, reused to spare spawns.
+
+squash = run_git(wt12, "commit-tree", "HEAD^{tree}", "-p", "origin/main", "-m", "squash", check=check)
+run_git(work, "update-ref", "refs/remotes/origin/main", squash, check=check)
+commit(wt3, "unlanded.txt")                             # a patch main never got
+run_git(wt3, "checkout", "-q", "--detach", check=check)
+run_git(wt12, "checkout", "-q", "--detach", check=check)
+
+identical = judge(wt12, [])
+check(identical.cls == cs.FINISHED and "ahead=1" in identical.evidence
+      and "tree identical to origin/main" in identical.evidence,
+      f"finished: a clean detached HEAD whose tree equals origin/main is finished ({identical.cls}: {identical.evidence})")
+
+run_git(work, "reset", "-q", "--hard", squash, check=check)
+commit(work, "later.txt")                               # main moves on: no tree equals it any more
+run_git(work, "update-ref", "refs/remotes/origin/main", "HEAD", check=check)
+
+mixed = judge(wt3, [])
+check(mixed.cls == cs.HAS_WORK and "ahead=2" in mixed.evidence,
+      f"has-work: one commit upstream and one not stays has-work ({mixed.cls}: {mixed.evidence})")
+(wt12 / "scratch.txt").write_text("x", encoding="utf-8")
+dirty_12 = judge(wt12, [])
+check(dirty_12.cls == cs.HAS_WORK and "dirty=1" in dirty_12.evidence,
+      "has-work: an upstream commit with an uncommitted change stays has-work")
+(wt12 / "scratch.txt").unlink()
+branched = judge(wt5, [])
+check(branched.cls == cs.FINISHED and "branch=feat/5" in branched.evidence,
+      f"finished: a branch whose commits are all upstream needs no PR ({branched.cls}: {branched.evidence})")
+(work / ".git" / "worktrees" / "work-wt-5" / "locked").write_text("pinned", encoding="utf-8")
+locked = judge(wt5, [])
+check(locked.cls == cs.IN_USE and "locked" in locked.evidence,
+      f"in-use: a `git worktree lock` holds an otherwise finished tree ({locked.cls}: {locked.evidence})")
+landed = judge(wt12, [])
+check(landed.cls == cs.FINISHED and "(detached)" in landed.evidence and "by patch" in landed.evidence,
+      f"finished: a clean detached HEAD squash-merged before main moved on is finished ({landed.cls}: {landed.evidence})")
+cs.apply_findings([landed], worktree_claim.remove_worktree)
+check(not wt12.exists(), "apply: the upstream-patch clean worktree is removed")
+
+# ---- tree carried by an earlier commit on main (fleet-config#2283) --------------
+# wt3 holds several commits, so none matches its squash by patch-id. It takes main
+# in, is squash-merged, and main moves on again.
+
+run_git(wt3, "merge", "-q", "--no-edit", "origin/main", check=check)
+squash3 = run_git(wt3, "commit-tree", "HEAD^{tree}", "-p", "origin/main", "-m", "squash", check=check)
+run_git(work, "reset", "-q", "--hard", squash3, check=check)
+commit(work, "later2.txt")
+run_git(work, "update-ref", "refs/remotes/origin/main", "HEAD", check=check)
+
+carried = judge(wt3, [])
+check(carried.cls == cs.FINISHED and "(detached)" in carried.evidence
+      and f"tree identical to origin/main commit {squash3[:7]}" in carried.evidence,
+      f"finished: a clean tree an earlier default-branch commit carries is finished ({carried.cls}: {carried.evidence})")
+(wt3 / "scratch.txt").write_text("x", encoding="utf-8")
+dirty_3 = judge(wt3, [])
+check(dirty_3.cls == cs.HAS_WORK and "dirty=1" in dirty_3.evidence,
+      f"has-work: a carried tree with an uncommitted change stays has-work ({dirty_3.cls}: {dirty_3.evidence})")
+
+# ---- registered worktrees under any name ----------------------------------------
+# A second root holding one clone, scanned through a junction to it: git records
+# the worktrees under the real spelling, the sweep is asked about the other one.
+
+real_root, alias_root = TMP / "odd", TMP / "odd-alias"
+real_root.mkdir()
+run_git(TMP, "clone", "-q", str(upstream), str(real_root / "repo"), check=check)
+revendor, pinned = real_root / "repo-wt-revendor-48d2354", TMP / "elsewhere" / "known-good"
+for wt in (revendor, pinned):
+    run_git(real_root / "repo", "worktree", "add", "-q", "--detach", str(wt), check=check)
+    os.utime(wt / ".git", (time.time() - 3600,) * 2)
+_winapi.CreateJunction(str(real_root), str(alias_root))
+try:
+    odd = {f.name: f for f in cs.scan(alias_root, dirs=[], markers={}, session_ids=set(), processes=[],
+                                      pr_lookup=pr_lookup, spellings=own)}
+    pinned_name = next((n for n in odd if n.endswith("elsewhere/known-good")), "")
+    listed = odd.get(revendor.name)
+    check(listed is not None and listed.cls == cs.FINISHED and listed.path == alias_root / revendor.name,
+          f"scan: a registered <repo>-wt-revendor-<sha> worktree appears, under the root's spelling ({sorted(odd)})")
+    check(len(odd) == 2 and pinned_name != "" and odd[pinned_name].cls == cs.FINISHED,
+          f"scan: a registered worktree outside the root is listed by its full path ({sorted(odd)})")
+    stuck = cs.apply_findings(list(odd.values()), worktree_claim.remove_worktree)
+    check(stuck == 0 and not revendor.exists(), "apply: a finished <repo>-wt-<anything> worktree is removed")
+    check(pinned.exists() and pinned_name != "" and odd[pinned_name].outcome.startswith("KEPT"),
+          "apply: a worktree not named <repo>-wt-* is reported and kept, never counted as stuck")
+finally:
+    os.rmdir(alias_root)
+
+(TMP / "broken-root" / "repo" / ".git" / "worktrees").mkdir(parents=True)
+broken = cs.scan(TMP / "broken-root", dirs=[], markers={}, session_ids=set(), processes=[], pr_lookup=pr_lookup)
+check([f.cls for f in broken] == [cs.UNKNOWN] and "registered worktrees unreadable" in broken[0].evidence,
+      "unknown: a primary whose worktree list cannot be read is reported, never silently skipped")
 
 _h.report_and_exit("test_chief_sweep")

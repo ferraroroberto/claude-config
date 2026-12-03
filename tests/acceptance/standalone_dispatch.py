@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Tuple
 
-from acceptance.standalone_rows.chief import _CHIEF_UNIT_CHECKS
+from acceptance.standalone_rows import SPLIT_UNIT_CHECKS
 
 # label, test_file, why-standalone rationale (kept from the pre-#505 wrapper
 # docstrings, several of which cite the issue that motivated splitting the
@@ -111,14 +111,22 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the automation#144 config loss reproduced through land-primary against "
      "a fixture repo, plus the refusal and unknown-ignore paths that must "
      "never lose a file (fleet-config#1086)"),
-    ("tray_lifecycle_restart", "repo/test_tray_lifecycle_restart.py",
+    ("tray_lifecycle_restart", "repo/tray/test_tray_lifecycle_restart.py",
      "a tray restart passes only when a new process serves HEAD -- the verdict table and `launch -Restart` "
      "against stub version servers, so a surviving old process and an unreadable identity never read as a "
      "pass (fleet-config#1975)"),
-    ("tray_lifecycle_spelling", "repo/test_tray_lifecycle_spelling.py",
+    ("tray_lifecycle_checkouts", "repo/tray/test_tray_lifecycle_checkouts.py",
+     "a restart from one checkout never passes while another checkout of the same app serves: it refuses "
+     "before stopping anything, fails when the other copy comes up serving HEAD, and ignores a listener "
+     "bound only to another specific address (fleet-config#2288)"),
+    ("tray_lifecycle_spelling", "repo/tray/test_tray_lifecycle_spelling.py",
      "detect and reclaim own a process under either drive spelling and slash style but never a sibling "
      "checkout or another repo, a surviving holder fails the reclaim, and a restart that leaves the "
      "session-host's port out never touches it (fleet-config#2187)"),
+    ("tray_lifecycle_spare", "repo/tray/test_tray_lifecycle_spare.py",
+     "a restart with -SpareMatch keeps a matching grandchild and its own child on the same PIDs, one without "
+     "it still stops the whole tree, and an unparsable pattern refuses before anything is stopped "
+     "(fleet-config#2393)"),
     ("shell_parse", "hooks/test_shell_parse.py",
      "the shell guards' three tokeniser splits, pinned in tables to what "
      "each guard read before they moved into one `_lib` home, so the move "
@@ -446,38 +454,6 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "unclassified ids, reader-answer validation, answers applied in the "
      "comparison, per-app rows with unknown never 0, the repeat check, and "
      "the capture + report legs on fixture runs (fleet-config#1501)"),
-    ("perf_sweep","web_review/test_perf_sweep.py",
-     "/perf-sweep's population (web apps with a port, dormant ones named not "
-     "walked, a named repo still runs), the per-app box lock (a busy box "
-     "leaves the app unmeasured), a dead port or a raising measure leg "
-     "reported unmeasured with no issue filed, filing from the run's own "
-     "directory, and the digest and exit codes -- is testable on its own, "
-     "with no live app or issue touched (fleet-config#1686)"),
-    ("perf_idle", "web_review/test_perf_idle.py",
-     "/perf-sweep's live idle sample -- CPU seconds and processes started a "
-     "minute read from a fake process table for the app's own tree only "
-     "(children and grandchildren from birth, a neighbour and a reused PID "
-     "left out), an unfound listener, an unreadable table or a restart "
-     "mid-window reported unknown and never zero, the rise flag, the "
-     "measured-only ledger and the digest columns -- is testable on its own, "
-     "with no live app or process signalled (fleet-config#2220)"),
-    ("perf_stall", "web_review/test_perf_stall.py",
-     "/perf-review's all-routes stall -- a delay injected on every route of a "
-     "fixture app reads unmeasured (machine busy) with the signal named and "
-     "nothing filed, while one slow route, two routes, or a healthy route "
-     "beside the slow ones still reads over budget, and a stalled run is not "
-     "read as slower by the next diff -- is testable on its own, with no live "
-     "app, sweep or CPU burn (fleet-config#2053)"),
-    ("perf_review", "web_review/test_perf_review.py",
-     "/perf-review's probe self-test against a local fixture server (slow vs "
-     "fast endpoint at short spacing, cold request kept apart, GET only; a "
-     "plain vs gzip+ETag+304 entry document), the budget verdict "
-     "(unmeasured never a pass, an untrusted warm cache never scored), the "
-     "issue body (no scheme/host/IP, curated Fixes kept, one run-log line), "
-     "the ledger diff, the endpoint schedule, the measure / file CLI legs, "
-     "and the no-route() guard that keeps the warm leg's HTTP cache on -- "
-     "is testable on its own, with no live app or issue touched "
-     "(fleet-config#1121)"),
     ("rate_gate", "claude_progress/test_rate_gate.py",
      "/audit-fleet's and /cleanup-fleet's proactive session-rate-limit "
      "gate -- OK/PAUSE/UNKNOWN decisions, staleness handling, and the "
@@ -511,6 +487,10 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "a branch that adds a `[DEBUG-<id>]` tagged line is refused before the "
      "PR, committed, uncommitted or untracked, a clean branch passes, and an "
      "unresolvable base reports not confirmed rather than clean"),
+    ("glossary_check", "repo/test_glossary_check.py",
+     "an avoided glossary word in a text is flagged with its term in any "
+     "casing, from the repo or fleet glossary, and an unreadable text or "
+     "glossary is unknown, never clear -- against throwaway folders"),
     ("dirty_tree_check", "repo/test_dirty_tree_check.py",
      "the post-flight dirty-tree decision -- merged-mode expects a "
      "clean default branch, built-mode expects the reported feature "
@@ -719,6 +699,11 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the test-value ratchet's four rules -- spawn-budget, flake-ledger, new-test-value against the merge "
      "base's baseline and the weekly coverage map, hermetic -- each failing without its rule, and a missing "
      "report, ledger or map as exit 3 -- against a throwaway repo and fake ledgers (fleet-config#2120)"),
+    ("clone_baseline", "test_value/test_clone_baseline.py",
+     "spawn baselines measured in a fresh clone -- a unit that spawns more in a clone than its entry fails the "
+     "refresh and the gate naming both counts, matching or lower clone counts pass, a baseline change no clone "
+     "measured fails, and no merge base is not confirmed -- against a throwaway repo whose fake gate's count "
+     "depends on a gitignored file (fleet-config#2323)"),
     ("issue_state_gate", "repo/test_issue_state_gate.py",
      "/cleanup-fleet's and /cleanup-fleet-all's pre-dispatch state re-check "
      "-- gh-outcome classification into open/closed/unknown, and the "
@@ -882,4 +867,4 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the fenced-block half of the docs-history check the vendored scripts/docs_ratchet.py "
      "skips -- README.md's `## Layout` tree can gather an issue reference or provenance aside "
      "unnoticed -- tested on a synthetic fence and the live README (fleet-config#1697)"),
-) + _CHIEF_UNIT_CHECKS
+) + SPLIT_UNIT_CHECKS

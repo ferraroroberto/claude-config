@@ -174,15 +174,17 @@ proc_io = subprocess.run(
 )
 ios = json.loads((io_dir / "screens.json").read_text(encoding="utf-8")) if proc_io.returncode == 0 else []
 _io = ((ios[0].get("metrics") or {}).get("controls") or {}) if ios else {}
-check(_io.get("icon_only_count") == 13
+check(_io.get("icon_only_count") == 20
       and sorted(i["name"] for i in _io.get("icon_only_unlabelled", [])) == sorted(
-          ["Edit take", "Close", "Search", "Switch to dark", "Incognito", "Gallery", "Reset", "Start", "Wake", ""])
+          ["Edit take", "Close", "Search", "Switch to dark", "Incognito", "Gallery", "Reset", "Start", "Wake",
+           "Mute", "Pin", "Lock", ""])
       and {i["name"]: i["glyph"] for i in _io["icon_only_unlabelled"] if i["name"] in ("Start", "Wake")} == {"Start": "i-play", "Wake": "i-ghost"},
       f"COMP-09: a label sibling, a wrapping <label> text and an aria-labelledby label take a control out; a neighbouring pill does not "
-      f"(#1366) -- {_io.get('icon_only_count')} {_io.get('icon_only_unlabelled')} ({proc_io.stderr[-300:]})")
+      f"(#1366); the named segments of a view switch are not listed, a lone pressed toggle and unpressed toggles are "
+      f"-- {_io.get('icon_only_count')} {_io.get('icon_only_unlabelled')} ({proc_io.stderr[-300:]})")
 _io_rule = next((r for r in ev.evaluate({"screens": ios, "wide_views": []},
                                         rubric, _specs("compliant"))["rules"] if r["id"] == "COMP-09"), {}) if ios else {}
-check(_io_rule.get("status") == "fail" and sorted(i["name"] for i in _io_rule["evidence"][0]["items"]) == ["Gallery", "Incognito", "Reset", "Wake"],
+check(_io_rule.get("status") == "fail" and sorted(i["name"] for i in _io_rule["evidence"][0]["items"]) == ["Gallery", "Incognito", "Lock", "Mute", "Pin", "Reset", "Wake"],
       f"COMP-09: the unlabelled unconventional Incognito, Gallery and Reset and a Wake with the wrong glyph fail; the conventional names, "
       f"a Start with its play glyph and the nameless control do not -- "
       f"{_io_rule.get('status')} {_io_rule.get('evidence')}")

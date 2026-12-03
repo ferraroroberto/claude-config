@@ -368,8 +368,8 @@ check("paused=" not in md.splitlines()[1] and "paused=" not in pmd.splitlines()[
 
 SKILL_CHANGED = "VERDICT=changed|id=anthropic-skill-authoring|sha=y|marker=none|reason=sha x -> y"
 prov = pa.provisional_rules(RULES, CFG["sources"], [SKILL_CHANGED, "VERDICT=unchanged|id=anthropic-memory|sha=x|marker=none|reason=identical"])
-check({"R-11", "R-14", "R-15"} <= prov and "R-01" not in prov and "R-33" not in prov,
-      f"a rule is provisional when its Source: line cites a changed source; the appendix after R-33 never leaks into it (got {sorted(prov)})")
+check({"R-11", "R-14", "R-15"} <= prov and "R-01" not in prov and "R-48" not in prov,
+      f"a rule is provisional when its Source: line cites a changed source; the sections after the last rule never leak into it (got {sorted(prov)})")
 check(pa.provisional_rules(RULES, CFG["sources"], [SKILL_CHANGED.replace("VERDICT=changed", "VERDICT=not-checked")]) == set()
       and pa.provisional_rules(RULES, CFG["sources"], []) == set(),
       "a not-checked or absent verdict makes nothing provisional")

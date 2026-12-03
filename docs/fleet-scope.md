@@ -76,7 +76,7 @@ A repo has a gate when its committed default branch carries any of these forms (
 | `package.json` | `scripts.verify` is a non-empty command; a `package.json` without one is not a gate |
 | a ratchet in a test | a tracked `tests/**/*.py` names `static_ratchet`, `docs_ratchet` or `structure_ratchet` |
 
-Evidence is read with `git show` and `git grep` against the default branch, so a dirty or off-branch checkout does not change the answer.
+Evidence is read from the committed default branch, so a dirty or off-branch checkout does not change the answer.
 
 Each active repo lands in one bucket:
 

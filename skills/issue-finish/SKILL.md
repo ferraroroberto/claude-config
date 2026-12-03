@@ -28,6 +28,12 @@ Run in parallel; stop on any failure:
   about the cwd, and `<repo>` only says which repo that cwd must belong to
   (fleet-config#652). `UNKNOWN reason=<why>` (exit 2) → stop and fix the
   cwd/argument, never guess a mode.
+- **Issue in another repo** than this PR (a scaffold port or re-vendor): name it in
+  full wherever this run reads it. `acceptance_audit.py extract|tally` and
+  `gh issue view` take `--repo <owner/name>`; the PR body says
+  `Closes <owner/name>#<N>` or `Part of <owner/name>#<N>`, never a bare `#<N>`;
+  `pr_body/check.py --issue <owner/name>#<N>`; `owner_check/cli.py finish
+  <issue-repo>#<N> --pr <pr-repo>#<PR>`. An issue this PR only advances stays open.
 
 ## Steps
 
@@ -106,6 +112,15 @@ changed since — e.g. a 3b drift-fix commit, `/e2e` suite upkeep),
 the gate once through the helper; a last line `EVIDENCE=not_recorded` means
 the gate itself changed the tree (the paths are named) — watch CI rather than
 loop.
+
+**Mac nightly (its own state, never part of the gate result).** After the gate:
+`E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/gate_evidence.py mac-nightly --label gate`.
+`MAC_NIGHTLY=unverified` → its `**Mac nightly:** unverified (<paths>)` line goes,
+verbatim and on its own line next to the gate result, into the step-4 PR body and
+the step-7 summary. `none` → add nothing; never write "verified". `unknown`
+(exit 2) → re-run the gate through the helper; still unknown → stop and report its
+reason. Ask again after any later gate re-run, update the PR body if the answer
+changed, and keep it for step 7: the record goes with a removed worktree.
 
 **Bug issues (`bug` label) need red-first evidence** (fleet-config#1915): the new
 regression test must be seen failing on the pre-fix tree, and the helper records
@@ -191,7 +206,7 @@ upkeep) on this branch. Integration rules:
 
 - `git push -u origin <branch>`.
 - `gh pr create` with a body containing: a short **Summary**, a **Validation**
-  line (what gate ran and its result), and `Closes #<N>` so the issue
+  line (what gate ran and its result), step 3's `**Mac nightly:**` line when it printed one, and `Closes #<N>` so the issue
   auto-closes on merge. Step 1's `PR_TEST_PLAN` lines go in as unticked test-plan
   boxes, one per unverifiable criterion, naming its verifier.
   If the diff **untracks a file** (`git rm --cached`, a rename to `.sample`, a `.gitignore` line over a tracked path), say so in the Summary, naming each path: every checkout that pulls it loses its live copy unless its fast-forward goes through `untrack_guard.py` (fleet-config#1086).
@@ -271,7 +286,8 @@ Decision below is driven by the project's `## CI expectations` block
 - Confirm the issue closed (`gh issue view <N>` → `CLOSED`). If it didn't
   auto-close, close it manually with a comment referencing the merge commit.
 - **Owner check** ([owner-check](E:/automation/fleet-config/docs/owner-check.md)), after the close:
-  `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/owner_check/cli.py finish <repo>#<N> --pr <PR> --verified yes|scheduled|no [--gap <class>:<criterion> …] --try "<what Roberto does>" [--proof <URL> …]`.
+  `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/owner_check/cli.py finish <repo>#<N> --pr <PR> --verified yes|scheduled|no [--gap <class>:<criterion> …] --try "<what Roberto does>" --run "<where>: <exact command, URL or screen>" [--run …] --expect "<what success looks like>" [--proof <URL> …]`.
+  `--run` (where: `terminal`, `elevated`, `browser`, `phone`, `screen`) is what he copies: never a secret or config value, never an invented command.
   Prove first: before `no` for anything visual or behavioural, run the gate, the original repro, a screenshot
   baseline or visual proof, rendered geometry and an API probe; a criterion they show is ticked with the
   evidence. `yes` when the repro or acceptance re-ran and passed in this run; `scheduled` when all of it did
@@ -279,8 +295,10 @@ Decision below is driven by the project's `## CI expectations` block
   criterion no such proof can show, class `device`, `owner-account`, `physical`, `third-party`, `input-device`, `desktop-session` or `second-machine`. Before any
   gap, use the proof tools in docs/owner-check.md's "Owner-only gaps" (Playwright Chromium + WebKit phone
   profiles, the Mac runner, screenshots + /design-review, the launcher API, satellite SSH, the restart recipe,
-  the hub's TTS, pywinauto/UIA); `finish` refuses a lane-provable criterion and names the tool.
-  Exit 2 → fix the refused flag (`--verified`, `--gap` or `--try`) and re-run. Step 7 carries its `OWNER_CHECK=` line
+  the hub's TTS, pywinauto/UIA); `finish` refuses a lane-provable criterion and names the tool. A config edit in
+  your own repo is your step (back up first, never secrets) and a UI criterion under `VISUAL_PROOF=fresh` is
+  validated: neither is a gap.
+  Exit 2 → fix the refused flag its `reason=` names and re-run. Step 7 carries its `OWNER_CHECK=` line
   verbatim; `unknown` is its own state, never reported as none.
 - Clear the issue's Fleet Board marker now that the merge is authoritative:
   ```
@@ -347,7 +365,7 @@ After step 6, **read [`deploy-coverage.md`](E:/automation/fleet-config/skills/is
 Summarize: issue closed, PR merged, branch deleted, docs updated (or why not),
 the step-5 `BEHIND=` line (`BEHIND=0` or `BEHIND=<n> merged`), gate result
 with its evidence state at merge time (`gate: FRESH` / re-run /
-`STALE → CI watched`), the step-1 `ACCEPTANCE=` state with each unverifiable criterion
+`STALE → CI watched`), step 3's `**Mac nightly:**` line on its own line when there is one, the step-1 `ACCEPTANCE=` state with each unverifiable criterion
 listed individually (verifier named), the UX-conformance gate decision (ran / skipped / `ux-full`, plus
 any drift fixed, the `VISUAL_PROOF=` line and the proof page `SENT=` line — step 3b), the `/e2e` report block (source, tier + reason,
 result, maintenance — step 3c), the deploy-coverage decision (n/a / not

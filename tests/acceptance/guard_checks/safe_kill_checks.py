@@ -1,8 +1,9 @@
-"""Acceptance checks for `safe_kill_guard.py`'s git refusals.
+"""Acceptance checks for `safe_kill_guard.py`'s git and protected-port refusals.
 
 The force-push guard decides on the ref being pushed, and the bypass-flag
-check reads real `git` arguments rather than words on the line. Both are
-driven through the hook module's own predicates.
+check reads real `git` arguments rather than words on the line; both are
+driven through the hook module's own predicates. The protected-port check
+runs the whole hook against the tracked registry template.
 """
 from __future__ import annotations
 
@@ -13,7 +14,86 @@ import tempfile
 from pathlib import Path
 from typing import Any, Tuple
 
+from acceptance.hook_cases.inproc import run_in_process
 from acceptance.shared import HOOKS, REPO, _Checker
+
+
+def _safe_kill_template_port_checks() -> Tuple[int, int]:
+    """A fresh install, which has only the tracked template, protects both session hosts.
+
+    The hook matrix reads this machine's `projects.toml` when one exists, so it
+    cannot see a port the template is missing.
+    """
+    check = _Checker()
+    env = {"CLAUDE_HOOKS_PROJECTS_TOML": str(REPO / "hooks" / "projects.toml.example")}
+    for port, host in ((8446, "app-launcher"), (8466, "app-launcher-lite")):
+        cmd = f"Get-NetTCPConnection -LocalPort {port} | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"
+        code, _out, err = run_in_process(
+            "safe_kill_guard", {"tool_name": "PowerShell", "tool_input": {"command": cmd}}, extra_env=env)
+        check(f"template ports: kill on :{port} ({host} session host) -> blocked",
+              code == 2 and f"protected port {port}" in err, f"exit={code} stderr={err!r}")
+    return check.failures, check.total
+
+
+def _safe_kill_scheduled_restart_checks() -> Tuple[int, int]:
+    """A bare tray restart dies with the scheduled run that issues it (fleet-config#2154).
+
+    Whole-hook payloads: refused with `FLEET_SCHEDULED_RUN=1`, allowed without
+    it, and the detached restart path allowed inside a scheduled run.
+    """
+    check = _Checker()
+    template = str(REPO / "hooks" / "projects.toml.example")
+
+    def verdict(tool: str, command: str, scheduled: bool, registry: str = template) -> Tuple[int, str]:
+        env = {"CLAUDE_HOOKS_PROJECTS_TOML": registry, "FLEET_SCHEDULED_RUN": "1" if scheduled else ""}
+        code, _out, err = run_in_process(
+            "safe_kill_guard", {"tool_name": tool, "tool_input": {"command": command}}, extra_env=env)
+        return code, err
+
+    ps = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    helper = ("E:/automation/fleet-config/.venv/Scripts/python.exe "
+              "E:/automation/fleet-config/skills/_lib/scheduled/detached_restart.py --cwd E:/automation/app -- ")
+    recipe = ps + """ -NoProfile -Command "& './tray.bat' --restart\""""
+    bare = [
+        ("Bash", "cd /e/automation/app && ./tray.bat --restart 2>&1 | tail -5"),
+        ("Bash", recipe),
+        ("Bash", "cmd //c tray.bat --restart"),
+        ("PowerShell", r"& 'E:\automation\app\tray.bat' --restart"),
+        ("PowerShell", r".\tray.bat --restart"),
+        ("PowerShell", r"Start-Process -FilePath .\tray.bat -ArgumentList '--restart'"),
+        ("PowerShell", r'cmd /c "cd /d E:\automation\app && call tray.bat --restart"'),
+    ]
+    for tool, command in bare:
+        code, err = verdict(tool, command, scheduled=True)
+        check(f"scheduled restart: {tool} {command!r} -> block, naming the detached path",
+              code == 2 and "detached_restart.py" in err, f"exit={code} stderr={err!r}")
+        code, err = verdict(tool, command, scheduled=False)
+        check(f"scheduled restart: {tool} {command!r} -> allow outside a scheduled run",
+              code == 0, f"exit={code} stderr={err!r}")
+
+    allowed = [
+        ("Bash", helper + recipe),
+        ("Bash", helper + "./tray.bat --restart"),
+        ("PowerShell", "& " + helper + recipe),
+        ("PowerShell", "Start-Process python -ArgumentList 'detached_restart.py -- tray.bat --restart'"),
+        ("Bash", 'grep -n "tray.bat --restart" CLAUDE.md'),
+        ("Bash", 'git commit -m "docs: run tray.bat --restart"'),
+        ("PowerShell", r".\tray.bat"),
+    ]
+    for tool, command in allowed:
+        code, err = verdict(tool, command, scheduled=True)
+        check(f"scheduled restart: {tool} {command!r} -> allow inside a scheduled run",
+              code == 0, f"exit={code} stderr={err!r}")
+
+    with tempfile.TemporaryDirectory(prefix="scheduled_restart_") as folder:
+        registry = Path(folder) / "projects.toml"
+        registry.write_text('[global]\nscheduled_restart_commands = ["serve.cmd --bounce"]\n', encoding="utf-8")
+        code, err = verdict("PowerShell", r".\serve.cmd --bounce", True, str(registry))
+        check("scheduled restart: a configured command -> block", code == 2, f"exit={code} stderr={err!r}")
+        code, err = verdict("PowerShell", r".\tray.bat --restart", True, str(registry))
+        check("scheduled restart: the config replaces the default list", code == 0, f"exit={code} stderr={err!r}")
+
+    return check.failures, check.total
 
 
 def _safe_kill_force_push_unit_checks() -> Tuple[int, int]:
@@ -77,6 +157,15 @@ def _safe_kill_force_push_unit_checks() -> Tuple[int, int]:
     check("force-push: a force flag on another git subcommand is not a push",
           skg._parse_forced_push("git -C /r checkout -f main") is None)
 
+    # Only a `git` in command position counts, the reading the other rules use (fleet-config#2266).
+    check("force-push: naming the push in an echo or a search -> allowed",
+          not blocked(f"echo {push} --force origin main")
+          and not blocked(f'rg "{push} -f origin main" docs/'))
+    check("force-push: nested shell string -> blocked", blocked(f'bash -c "{push} -f origin main"'))
+    for prefix in ("timeout 60 ", "nice -n 10 ", "$out = ", "$out=", "If ($true) { "):
+        check(f"force-push: behind {prefix.strip()!r} -> still blocked",
+              blocked(f"{prefix}{push} --force origin main"))
+
     check("force-push: feature branch -> allowed", not blocked(f"{push} --force origin feature/foo"))
     check("force-push: branch whose NAME contains 'main' -> allowed (the #562 false positive)",
           not blocked(f"{push} --force origin chore/rename-main-config-loader"))
@@ -97,8 +186,31 @@ def _safe_kill_force_push_unit_checks() -> Tuple[int, int]:
           and skg.destination_branch("feature/x") == "feature/x")
 
     _safe_kill_refspecless_push_cases(check, skg, push)
+    _safe_kill_redirection_cases(check, skg, push)
 
     return check.failures, check.total
+
+
+def _safe_kill_redirection_cases(check: _Checker, skg: Any, push: str) -> None:
+    """A shell redirection is neither a refspec nor a command boundary."""
+    # "Checked out on main" is stubbed: the refspec-less cases above cover the real
+    # lookup, and these are about parsing, so they need no git process.
+    real_branch = skg._current_branch
+    skg._current_branch = lambda _cwd: "main"
+    try:
+        for tail in ("--force origin 2>&1", "-f origin >log 2>&1", "--force 2>/dev/null",
+                     "--force > log", "2>&1 --force origin main", "&>log --force origin main",
+                     "--force origin main>log", "--force origin >> 'my log.txt'"):
+            check(f"force-push: redirected push on main {tail!r} -> blocked",
+                  skg.forced_push_hits_protected(f"{push} {tail}", REPO))
+        check("force-push: redirected feature-branch force push -> allowed",
+              not skg.forced_push_hits_protected(f"{push} --force origin feature-x 2>&1", REPO))
+        check("force-push: a here-string fed to a nested shell is still read -> blocked",
+              skg.forced_push_hits_protected(f'bash <<< "{push} -f origin main"', REPO))
+        check("named kill: a redirect does not break the selecting pipeline -> blocked",
+              skg.named_kill("Get-Process foo 2>&1 | Stop-Process") is not None)
+    finally:
+        skg._current_branch = real_branch
 
 
 def _safe_kill_refspecless_push_cases(check: _Checker, skg: Any, push: str) -> None:
@@ -172,6 +284,11 @@ def _safe_kill_git_bypass_unit_checks() -> Tuple[int, int]:
     check("bypass: nested shell with a quoted separator -> blocked", flagged(f'bash -c "git add .; git commit {nv}"'))
     check("bypass: xargs prefix -> blocked", flagged(f"echo x | xargs git commit {nv}"))
     check("bypass: flag in a nested shell string via env prefix -> blocked", flagged(f"env FOO=1 git commit {nv}"))
+
+    check("bypass: a PowerShell string assigned to a variable stays data",
+          not flagged(f'$m = "git commit {nv}"'))
+    for prefix in ("timeout 60 ", "$r = "):
+        check(f"bypass: behind {prefix.strip()!r} -> blocked", flagged(f"{prefix}git commit {nv}"))
 
     check("bypass: rg for the phrase over docs/ -> allowed (the #1303 false positive)",
           not flagged(f'rg "git commit {nv}" docs/'))

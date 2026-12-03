@@ -34,7 +34,7 @@ work in this repo doesn't cost the whole catalogue:
   explanation of how code quality is guaranteed: the principles, the life of
   a check, the hook / gate / audit layers, one section per ratchet, how to
   add a check and how to port the system to another codebase.
-- **[`docs/ratchets.md`](docs/ratchets.md)** — the nine ratchets that gate
+- **[`docs/ratchets.md`](docs/ratchets.md)** — the thirteen ratchets that gate
   the acceptance run: what each fails on, its gate, `.fleet.toml` options,
   baseline size and scaffold doc, and how to fix a hit or burn a baseline
   down.
@@ -150,7 +150,7 @@ fleet-config/
 │   ├── gh_body_file_guard.py       # PreToolUse on Bash: nudge gh --body heredocs/backticks → --body-file; PowerShell here-strings in Bash
 │   ├── bash_cmdexe_syntax_guard.py # PreToolUse on Bash: nudge cmd.exe-only syntax (%VAR%, dir /s, caret continuation) — Bash tool runs Git Bash, not cmd.exe
 │   ├── bash_windows_path_guard.py  # PreToolUse on Bash: block unquoted Windows drive-letter backslash paths — Git Bash strips the backslashes
-│   ├── safe_kill_guard.py
+│   ├── safe_kill_guard.py          # PreToolUse on Bash/PowerShell: refuse dangerous kill/push/power commands, bare restarts in scheduled runs
 │   ├── ui_proof_merge_guard.py     # PreToolUse on Bash/PowerShell: refuse `gh pr merge` on a UX diff without .proof/<PR>/index.html
 │   ├── main_commit_guard.py        # PreToolUse on Bash/PowerShell: refuse `git commit` on the default branch unless a scheduled map refresh holds its marker
 │   ├── venv_discipline.py
@@ -196,7 +196,7 @@ fleet-config/
 │   ├── agents/pi/extensions/session_state.ts  # same junction — reports Pi lifecycle events into sessions-state.json
 │   └── conversation/hub_client.py  # shared stdlib-urllib client for the local LLM hub (OpenAI-shape, fail-open)
 ├── skills/                         # junction → ~/.claude/skills, ~/.agents/skills (Codex+Pi), ~/.copilot/skills (Copilot) — GLOBAL tier: issue-* workflow, handoff-commit, upstream-sync, downstream-sync, codebase-audit, design-sync, design-review, perf-review, restart-webapp, retro, screen, _lib/, …
-├── .claude/skills/                 # project-scoped — FLEET-ONLY tier, loads only in fleet-config: audit-fleet, chief, design-sweep, perf-sweep, cleanup-fleet, cleanup-fleet-all, context-audit, context-purge, config-map, fleet-10x, fleet-health, insights-weekly, inspiration-scan, learning-log, prompt-audit, retro-fleet, sota-watch, system-map, weekly-burst
+├── .claude/skills/                 # project-scoped — FLEET-ONLY tier, loads only in fleet-config: audit-fleet, chief, design-sweep, perf-sweep, cleanup-fleet, cleanup-fleet-all, context-audit, context-purge, config-map, fleet-10x, fleet-health, handover-distill, insights-weekly, inspiration-scan, learning-log, prompt-audit, retro-fleet, sota-watch, system-map, weekly-burst
 ├── .claude/workflows/              # Workflow-tool scripts (no Bash/filesystem access) — cleanup-fleet-all.js
 ├── architecture/                   # fleet architecture + config maps: fleet.data.js / config.data.js (source of truth), rendered system-map.png / config-map.png / *.mmd, ARCHITECTURE.md
 ├── docs/                           # durable topic references, one file per topic (+ architecture.mmd, this repo's own internal diagram) — enumerating them here only goes stale; see the directory
@@ -205,6 +205,7 @@ fleet-config/
 ├── .ratchets/                      # one baseline per ratchet, `<name>.json`: the debt each gate burns down to zero — index: docs/ratchets.md
 ├── scripts/                        # the ratchet scripts and their helpers, vendored byte-for-byte from project-scaffolding (`.fleet.toml` [vendored]) and run by `tests/run_acceptance.py`, each against its `.ratchets/<name>.json` — index: docs/ratchets.md
 │   ├── test_value_ratchet.py  # vendored from project-scaffolding: new-test-value, spawn-budget, flake-ledger and the weekly hermetic rule over the unit ledger
+│   ├── test_value/test_value_mutants.py  # vendored from project-scaffolding: the sole-kill mutant step `test_value_ratchet.py` loads
 │   ├── tray/tray_lifecycle.ps1     # this repo's own: junctioned via scripts/tray/ → ~/.claude/tray — the ONE machine-local copy; canonical source: project-scaffolding; every sister tray.bat calls this one file by path
 │   ├── fleet_move/                 # this repo's own: the fleet-root move to another volume behind a junction — cutover.ps1 / postcheck.ps1 / rollback.ps1 + stdlib helpers, including `copy_claude_history.py` which joins pre-move `E--` Claude history folders into their `C--` twins (docs/fleet-root-move.md)
 │   └── shell/claude-otel-project.ps1  # this repo's own (not vendored): dot-sourced from $PROFILE — wraps `claude` to auto-tag OTEL_RESOURCE_ATTRIBUTES with the repo name (docs/otel-project-attribution.md)

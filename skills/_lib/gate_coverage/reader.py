@@ -15,7 +15,6 @@ falling back to the old root name `.<name>-ratchet-baseline.json` on a ref from 
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from typing import Optional
@@ -24,10 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import git_run  # noqa: E402
 from fleet_core import fleet_toml  # noqa: E402
 from structure_debt.baseline import (  # noqa: E402
-    BASELINE_FOLDER,
-    BASELINE_VERSION,
     Unknown,
     configured_baseline,
+    default_baseline,
+    load_baseline_entries,
     read_baseline,
     read_ref_file,
 )
@@ -44,11 +43,6 @@ RATCHETS: dict[str, Optional[str]] = {
     "dead_code_ratchet": "names",
     "conventions_ratchet": "counts",
 }
-
-
-def default_baseline(table: str) -> str:
-    """The ratchet's own default baseline path: `dead_code_ratchet` -> `.ratchets/dead-code.json`."""
-    return f"{BASELINE_FOLDER}/{table.removesuffix('_ratchet').replace('_', '-')}.json"
 
 
 def read_config(toml_text: Optional[str]) -> dict:
@@ -100,33 +94,24 @@ def _entry_hits(entry: dict, field: Optional[str]) -> int:
 
 def count_hits(text: str, field: Optional[str]) -> int:
     """The baselined hit count in a ratchet baseline's text. Raises `Unknown` when it is malformed."""
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise Unknown(f"baseline is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict) or data.get("version") != BASELINE_VERSION:
-        raise Unknown(f"baseline is not an object with version {BASELINE_VERSION}")
-    entries = data.get("entries")
-    if not isinstance(entries, list):
-        raise Unknown("baseline has no entries list")
-    total = 0
-    for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
-            raise Unknown("baseline has an entry without a string key")
-        total += _entry_hits(entry, field)
-    return total
+    return sum(_entry_hits(entry, field) for entry in load_baseline_entries(text))
 
 
 def read_repo(repo_path: str) -> dict:
-    """`{"state": "adopted", "hits": {table: n}, "unknown": {table: reason}, "rules": [...], "ref": ...}`, `not_adopted` or `unknown` with a reason."""
+    """`{"state": "adopted", "hits": {table: n}, "unknown": {table: reason}, "rules": [...]}`, `not_adopted` or `unknown` with a reason.
+
+    A read that reached the default branch also carries its `ref` and the `.fleet.toml` text (`toml`),
+    so the sweep's glossary plan does not read them again.
+    """
     repo = Path(repo_path)
     ref = git_run.resolve_default_branch_ref(repo, candidates=("origin/main", "origin/master"), final_fallback="")
     if not ref:
         return {"state": "unknown", "reason": "no origin default branch ref"}
     try:
-        config = read_config(read_ref_file(repo, ref, fleet_toml.FILENAME))
+        toml = read_ref_file(repo, ref, fleet_toml.FILENAME)
+        config = read_config(toml)
         if not config["ratchets"]:
-            return {"state": "not_adopted"}
+            return {"state": "not_adopted", "ref": ref, "toml": toml}
         hits: dict[str, int] = {}
         unknown: dict[str, str] = {}
         for table, path in config["ratchets"].items():
@@ -135,6 +120,6 @@ def read_repo(repo_path: str) -> dict:
                 hits[table] = 0 if text is None else count_hits(text, RATCHETS[table])
             except Unknown as exc:
                 unknown[table] = f"{path}: {exc}"
-        return {"state": "adopted", "hits": hits, "unknown": unknown, "rules": config["rules"], "ref": ref}
+        return {"state": "adopted", "hits": hits, "unknown": unknown, "rules": config["rules"], "ref": ref, "toml": toml}
     except Unknown as exc:
         return {"state": "unknown", "reason": str(exc)}

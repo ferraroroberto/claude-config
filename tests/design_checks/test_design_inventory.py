@@ -473,8 +473,17 @@ r_unm = isw.app_row({"target": "app-x", "unmeasured": "SYNTHETIC_UNDECLARED", "c
 check((r_ok["surfaces"], r_ok["never_walked"], r_ok["not_walked"], r_ok["e2e"], r_ok["e2e_surfaces"], r_ok["screens"], r_ok["e2e_tree"])
       == (12, 1, 0, "ok", 2, 2, "restore_failed"),
       f"an adopted app's row: map entries, never walked, NOT_WALKED overlays, e2e outcome, screens: {r_ok}")
-check((r_unm["surfaces"], r_unm["never_walked"], r_unm["not_walked"], r_unm["e2e"], r_unm["screens"]) == (None, None, None, "not run", 0),
+check((r_unm["surfaces"], r_unm["never_walked"], r_unm["not_walked"], r_unm["e2e"], r_unm["screens"]) == (None, None, None, "not run", None),
       "an unmeasured app's counts are unknown (None), never 0")
+_partial = [isw.app_row({"target": "app-east", "unmeasured": None, "commit": "abc"},
+                        {**row_doc, "e2e": {**row_doc["e2e"], **e2e}}, fixtures["app-east"])["e2e"]
+            for e2e in ({"timed_out": True, "returncode": 1}, {"timed_out": False, "returncode": 2}, {"timed_out": False, "returncode": 0})]
+check(_partial == ["E2E_TIMEOUT_AFTER_CAPTURE", "E2E_FAILED_AFTER_CAPTURE", "ok"],
+      f"a suite killed, or exiting non-zero, after capturing is its own e2e word, never ok: {_partial}")
+check([isw.repeat_state({"commit": "abc", "hash": h}, "abc", h, partial=True), isw.repeat_state(None, "abc", h, partial=True),
+       isw.repeat_state({"commit": "abc", "hash": h}, "abc", None, partial=True)] == ["partial", "partial", "unmeasured"]
+      and isw.is_partial("E2E_TIMEOUT_AFTER_CAPTURE") and isw.is_partial("E2E_FAILED_AFTER_CAPTURE") and not isw.is_partial("ok"),
+      "repeat: a partial capture is `partial`, never compared as identical or changed")
 summ = isw.summary(sec)
 check([i["id"] for i in summ["by_role"]] == ["INV-01-caption", "INV-01-heading-4", "INV-01-secondary"]
       and [i["id"] for i in summ["by_action"]] == ["INV-02-commit", "INV-02-destructive"]

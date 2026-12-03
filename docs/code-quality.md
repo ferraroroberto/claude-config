@@ -63,16 +63,16 @@ Hooks fail open for themselves: a crashing or missing hook does not block the ca
 
 The finish flow runs these in order, each deterministic:
 
-- **Gate evidence** ([`docs/skills/gate-evidence.md`](skills/gate-evidence.md)): runs the gate itself, hashes the whole working tree before and after, and records the exit code only if the tree did not change. Later questions ("is the gate still green?") are answered by comparing the current tree's hash, never from memory: `FRESH`, `STALE`, `MISSING` or `UNKNOWN`.
+- **Gate evidence** ([`docs/skills/gate-evidence.md`](skills/gate-evidence.md)): runs the gate itself, hashes the whole working tree before and after, and records the exit code only if the tree did not change. Later questions ("is the gate still green?") are answered by comparing the current tree's hash, never from memory: `FRESH`, `STALE`, `MISSING` or `UNKNOWN`. It also keeps the Mac nightly as its own state when the gate says a diff touched a process or port probe, so per-platform fakes passing is never reported as a Mac run.
 - **Red-first evidence** for bug fixes: the new regression test must be seen failing on the pre-fix tree, recorded the same way. A bug with no automatable test says so in the pull-request body with a reason.
 - **Debug tags** ([`docs/skills/debug-tags.md`](skills/debug-tags.md)): temporary diagnostic output carries a `[DEBUG-<id>]` tag, and a branch that still adds a tagged line cannot ship.
 - **Instruction delta** ([`docs/skills/instruction-delta.md`](skills/instruction-delta.md)): reports how many lines of instruction text the branch adds, so prose growth is a number in the pull request.
-- **PR-body checker** ([`docs/skills/pr-body-check.md`](skills/pr-body-check.md)): one script for every rule a pull-request body must keep: closing references match the branch's issue exactly, no images, no attribution, a merge-danger line ([`docs/skills/merge-danger.md`](skills/merge-danger.md)), red-first evidence on a bug, and no ticked checklist box without a matching verified acceptance verdict.
+- **PR-body checker** ([`docs/skills/pr-body-check.md`](skills/pr-body-check.md)): one script for every rule a pull-request body must keep: closing references match the branch's issue exactly, no images, no attribution, a merge-danger line ([`docs/skills/merge-danger.md`](skills/merge-danger.md)), red-first evidence on a bug, the Mac nightly line when the gate printed one, and no ticked checklist box without a matching verified acceptance verdict.
 - **UX conformance and end-to-end routing** ([`docs/skills/ux-conformance-gate.md`](skills/ux-conformance-gate.md), [`docs/skills/e2e.md`](skills/e2e.md)): a diff-keyed decision on whether the design check and the browser suite apply, which only ever escalates when uncertain.
 
 ## The ratchets
 
-Eleven ratchets gate this repository. Each section below says what it catches, why, and what a hit and its fix look like. The mechanics (flags, exit codes, baseline format, scope options) are the same for all of them and are described in [The life of a check](#the-life-of-a-check); the linked scaffold page for each ratchet is the full reference.
+Thirteen ratchets gate this repository. Each section below says what it catches, why, and what a hit and its fix look like. The mechanics (flags, exit codes, baseline format, scope options) are the same for all of them and are described in [The life of a check](#the-life-of-a-check); the linked scaffold page for each ratchet is the full reference.
 
 ### Static analysis
 
@@ -139,6 +139,18 @@ Reads `README.md`, `CLAUDE.md` and `docs/**/*.md`, extracts every repository pat
 
 Reference: [doc references ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/doc-refs-ratchet.md).
 
+### Glossary
+
+Reads the vendored fleet glossary (`docs/fleet-glossary.md`) and this repo's `GLOSSARY.md`, and fails a new use of a word either lists under _Avoid_, in any casing, or a glossary entry that is malformed or contradicts another. Why: one thing keeps one name across every app, and a rejected synonym stops spreading while the old uses are burned down. The fix is the glossary's term; a use that must stay carries `glossary-exempt: <reason>`.
+
+Reference: [glossary ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/glossary-ratchet.md).
+
+### Personal data
+
+Counts the personal data in tracked files, per file and rule: an absolute local user or checkout path, a personal email address, the owner's handle used as a value, and any word on a term list kept on the machine and never committed. Why: a repository that will be shared must not gain details that identify its owner. A finding names the file, line and rule, never the matched text, because gate logs get copied. With no term list the term rules are unknown, which is exit 3. The fix is a placeholder or ignored machine-local config; a hit that must stay carries `<rule>-exempt: <reason>`.
+
+Reference: [personal data ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/personal-data-ratchet.md).
+
 ### Dead code
 
 Parses every Python file with the standard library `ast` and reports a function, class or method whose name nothing in the tracked tree reads. Matching is by name, not by binding, so it misses dead code rather than inventing it; entry points (dunder methods, `__all__`, routed handlers, test functions, plugin registrations) are never reported. Why: a helper nobody calls, and a green test around it, is false confidence. The fix is to delete the definition or call it; a real entry point the rules cannot see goes in the allow list with a reason, not in the baseline.
@@ -147,18 +159,7 @@ Reference: [dead code ratchet](https://github.com/ferraroroberto/project-scaffol
 
 ### Conventions
 
-A set of small `ast` and line rules, each opted into by name, each counted per file against the baseline. The available rules:
-
-| Rule | A hit is |
-| --- | --- |
-| `no-window` | a subprocess spawn on Windows with no `creationflags=` (opens a console window) |
-| `logging-not-print` | a `print` call in library code instead of the logging facility |
-| `no-drive-path` | a string literal starting with a drive letter and separator |
-| `git-wrapper` | a raw `git` spawn outside the repo's one wrapper that pins safe environment settings |
-| `subprocess-timeout` | a blocking `subprocess` call with no `timeout=` |
-| `must-use` | a call to a primitive (an atomic write, a pooled HTTP session, one database connection dependency) made outside its declared single-home helper; declared as data in the config, so a new helper needs an entry and no new code |
-| `secret-compare`, `password-input-vendored`, `login-lockout` | an authentication-code convention, for repos that serve a sign-in page |
-| `no-pwsh-stub` | a command that runs a placeholder executable that does nothing |
+A set of small `ast` and line rules, each opted into by name, each counted per file against the baseline. They cover how a process is spawned, where logging and paths come from, which primitives must go through one helper, who may write a state flag, and authentication code in repos that serve a sign-in page. The one list of rules, with the state of each in this repository and the reason, is the rule table in [`ratchets.md`](ratchets.md#conventions-rules); what each rule counts is in the [conventions ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/conventions-ratchet.md) page.
 
 Why: each convention used to be guarded by a one-off test in whichever repo last hit the bug; this stage is the single vendored copy. A single legitimate call carries the exempt marker with its reason.
 
@@ -194,7 +195,7 @@ Reference: [request budget ratchet](https://github.com/ferraroroberto/project-sc
 
 ### Test value
 
-Holds the test suite's cost and asks each new test unit (a check function or a suite file) to show its value. A new unit passes with a red-before-fix record, a covered source line no other unit covers in the weekly coverage map, or a `test-value-exempt: <reason>` marker; each unit's process spawns may not rise above its baseline; open flakes (a pass and a fail on one tree) may not grow in number or age past the cap; and, weekly, a unit red in a fresh clone but green in the primary checkout fails. Why: tests are a cost to justify, and the spawn count measures cost without flaking under load the way wall time does. A missing coverage map or ledger is exit 3. The fix is to show the evidence (run the new test red on the pre-fix tree), drop the unit, or mark it exempt with a real reason.
+Holds the test suite's cost and asks each new test unit (a check function or a suite file) to show its value. A new unit passes with a red-before-fix record, a covered source line no other unit covers in the weekly coverage map, a sole kill on a capped set of mutants of the lines the diff touches, or a `test-value-exempt: <reason>` marker; each unit's process spawns may not rise above its baseline; open flakes (a pass and a fail on one tree) may not grow in number or age past the cap; and, weekly, a unit red in a fresh clone but green in the primary checkout fails. Why: tests are a cost to justify, and the spawn count measures cost without flaking under load the way wall time does. A missing coverage map or ledger is exit 3. The fix is to show the evidence (run the new test red on the pre-fix tree), drop the unit, or mark it exempt with a real reason.
 
 ```python
 # hit: a new unit that re-checks lines other units already cover, never seen red
@@ -219,7 +220,7 @@ The acceptance run also holds checks that are not baselines because they have no
 - **Spawn scanner** (`tests/acceptance/spawn_scanner.py`): a static scan that every subprocess spawn passes the no-window flag with the right value and that every `git` call goes through the wrapper.
 - **Tree boundary** (`tests/acceptance/tree_boundary.py`): the hooks tree and the skills tree are linked into the agent homes independently, so a hook must import nothing from the skills tree.
 - **Fleet-scope guard** (`tests/acceptance/fleet_scope_guard.py`): every route that enumerates repos fleet-wide honours the switch that excludes dormant ones, or is recorded as deliberately unfiltered with a reason.
-- **Index drift** (`tests/acceptance/docs_index/`): [`ratchets.md`](ratchets.md) and the skills index must agree with the configuration, the gates and the baselines; adding a ratchet, option, rule or baseline entry without updating the index fails by name.
+- **Index drift** (`tests/acceptance/docs_index/`): [`ratchets.md`](ratchets.md) and the skills index must agree with the configuration, the gates and the baselines; adding a ratchet, option, rule or baseline entry without updating the index fails by name. A second copy of the conventions rule list in another doc fails too.
 - **Foreign tool-id leak scanner**: a harness's tool names must not leak into another harness's instructions.
 - **Vendored drift** (`skills/_lib/vendored_drift.py`): reports a copied component that differs from the bytes it claims, one that is behind its source, and a repo that carries a component without declaring it (which a re-vendoring wave would otherwise skip silently).
 - **Decision-register sync** (in the source repository): every open architecture-decision issue must be listed in the register exactly once, offline, from a committed snapshot.
@@ -303,8 +304,8 @@ The manual steps below are what those scripts automate.
 
 Not everything described here is switched on everywhere. State as of the current main branch:
 
-- **On in this repository's gate:** all eleven ratchets; the hook matrix, spawn scanner, tree boundary, fleet-scope guard, index drift and tool-id leak checks; the debug-tag scan, instruction delta, gate evidence, red-first evidence and PR-body checker in the finish flow.
-- **Off until a repository opts in:** the comment ratchet's docstring and history-phrase rules; the conventions ratchet's `secret-compare`, `password-input-vendored`, `login-lockout` and `no-pwsh-stub` rules (this repository leaves them off, see [`ratchets.md`](ratchets.md) for each reason); the instruction ratchet's file-shape and repeated-text rules, which a repository enables per table; every ratchet in a repository that has not declared its table.
+- **On in this repository's gate:** all thirteen ratchets; the hook matrix, spawn scanner, tree boundary, fleet-scope guard, index drift and tool-id leak checks; the debug-tag scan, instruction delta, gate evidence, red-first evidence and PR-body checker in the finish flow.
+- **Off until a repository opts in:** the comment ratchet's docstring and history-phrase rules; the conventions ratchet's rules marked off in [`ratchets.md`](ratchets.md#conventions-rules), which gives the reason for each; the instruction ratchet's file-shape and repeated-text rules, which a repository enables per table; every ratchet in a repository that has not declared its table.
 - **Awaiting adoption in other repositories:** the newest rules, such as the docstring and history-phrase counts, the import-order rule and the instruction-file shape rules, have landed in the source repository as opt-in. Each repository records its existing debt with `--init` or `--update-baseline --allow-additions` in its own pull request, and the per-repository burn-down follows from those baselines.
 - **Live but harness-limited:** the default-branch commit guard is wired in the settings template and in the live agent settings, so it blocks `git commit` on the default branch in Claude Code. The other harnesses do not support the event (see [`cross-agent-parity.md`](cross-agent-parity.md)). A new machine takes effect once its live settings are refreshed from the template, and the acceptance run's settings-sync check fails by name until they are.
 - **Available to any repository:** the public adoption kit described under [Porting this elsewhere](#porting-this-elsewhere).

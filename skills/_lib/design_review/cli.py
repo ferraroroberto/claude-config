@@ -44,7 +44,7 @@ skill can read the result back without parsing JSON:
                   MEASURED=<n> UNMEASURED_APPS=<name:reason,...>|none SPEC= SCAFFOLD= PROMOTED= JUDGMENT=skipped
                   FILING=dry-run|filed [ISSUE=<repo> <url|body path>] DIGEST= DIGEST_HTML=
                   with --inventory, and from fleet-report, also: SWEEP_APP=<name> unmeasured= e2e= tree= surfaces= never_walked=
-                  not_walked= screens= classified= unclassified= repeat=identical|changed|commit changed|first|unmeasured
+                  not_walked= screens= classified= unclassified= repeat=identical|changed|commit changed|first|partial|unmeasured
                   NOT_WALKED_NONZERO=<name:n|unknown,...>|none CLASSIFY=<name> entries= answered= PROMPT= ANSWERS=
                   [CLASSIFY_PROBLEM=<name> <why>] DIVERGENCES=<name:n,...>|none
 
@@ -601,7 +601,7 @@ def _print_sweep(sweep: dict) -> None:
         return "unknown" if v is None else str(v)
     for a in sweep["apps"]:
         print(f"SWEEP_APP={a['target']} unmeasured={a.get('unmeasured') or 'none'} e2e={a['e2e']} tree={a.get('e2e_tree') or 'none'} surfaces={n(a['surfaces'])} "
-              f"never_walked={n(a['never_walked'])} not_walked={n(a['not_walked'])} screens={a['screens']} "
+              f"never_walked={n(a['never_walked'])} not_walked={n(a['not_walked'])} screens={n(a['screens'])} "
               f"classified={a['classified']} unclassified={a['unclassified']} repeat={a['repeat']}")
     for a in sweep["apps"]:
         if a.get("e2e_tree") == "restore_failed":

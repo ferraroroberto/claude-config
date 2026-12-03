@@ -157,6 +157,39 @@ def is_fleet_repo(remote_url: str | None) -> bool:
     return bool(slug) and slug.split("/", 1)[0] == "ferraroroberto"
 
 
+def _origin_url(repo_dir: Path) -> Optional[str]:
+    """`remote.origin.url` of a real checkout, as the sweep needs it, or None.
+
+    Read from the config file, so a sweep costs no process per repo. A URL the
+    file does not show as a GitHub one is asked of git, which applies the
+    `insteadOf` rewrites and includes the file alone does not.
+    """
+    url = _configured_origin(repo_dir / ".git" / "config")
+    if git_run.slug_from_url(url):
+        return url
+    try:
+        return git_run.run_git_checked(["-C", str(repo_dir), "remote", "get-url", "origin"])
+    except SystemExit:
+        return None
+
+
+def _configured_origin(config: Path) -> Optional[str]:
+    """The first `url` under `[remote "origin"]` in one git config file."""
+    try:
+        lines = config.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    in_origin = False
+    for line in map(str.strip, lines):
+        if line.startswith("["):
+            in_origin = line == '[remote "origin"]'
+        elif in_origin:
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "url":
+                return value.strip().strip('"')
+    return None
+
+
 def iter_fleet_repos(
     root: str | Path,
     only: str | None = None,
@@ -193,11 +226,7 @@ def iter_fleet_repos(
             continue
         if d.name in ignore:
             continue
-        try:
-            remote = git_run.run_git_checked(["-C", str(d), "remote", "get-url", "origin"])
-        except SystemExit:
-            continue
-        if not is_fleet_repo(remote):
+        if not is_fleet_repo(_origin_url(d)):
             continue
         yield d
 

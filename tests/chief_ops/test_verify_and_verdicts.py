@@ -82,7 +82,7 @@ try:
     def _fake_request(base_url, path, method="GET", body=None, timeout=10.0):
         _calls.append((path, method, body))
         if path == "/api/board":
-            return {"columns": {"claude_turn": [], "your_turn": []}}
+            return {"columns": {"claude_turn": [], "your_turn": []}, "live_sessions": {"available": True}}
         if path == "/api/board/chief/settings":
             return {"settings": {"worker_cap": 3}}
         if path == "/api/board/issues/start":
@@ -94,7 +94,7 @@ try:
     co.launcher._request = _fake_request
     args = argparse.Namespace(
         repo="app-launcher", number=528, mode="start", model=None,
-        brief_file=None, yolo_confirmed=False, base_url=co.DEFAULT_BASE_URL,
+        brief_file=None, yolo_confirmed=False, owner_asked=False, base_url=co.DEFAULT_BASE_URL,
         allow_during_fleet_job=False, effort=None,
     )
     rc = co.cmd_dispatch(args)
@@ -133,7 +133,7 @@ _prior_request = co.launcher._request
 try:
     def _zero_cap_request(base_url, path, method="GET", body=None, timeout=10.0):
         if path == "/api/board":
-            return {"columns": {"claude_turn": [], "your_turn": []}}
+            return {"columns": {"claude_turn": [], "your_turn": []}, "live_sessions": {"available": True}}
         if path == "/api/board/chief/settings":
             return {"settings": {"worker_cap": 0}}
         raise AssertionError(f"unexpected path: {path}")
@@ -141,7 +141,7 @@ try:
     co.launcher._request = _zero_cap_request
     args = argparse.Namespace(
         repo="app-launcher", number=528, mode="start", model=None,
-        brief_file=None, yolo_confirmed=False, base_url=co.DEFAULT_BASE_URL,
+        brief_file=None, yolo_confirmed=False, owner_asked=False, base_url=co.DEFAULT_BASE_URL,
     )
     co.launcher.fetch_issue_state = lambda repo, number, owner=None: {"labels": []}
     rc = co.cmd_dispatch(args)

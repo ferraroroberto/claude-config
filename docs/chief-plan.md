@@ -46,7 +46,7 @@ The contract between the fleet chief, which writes the plan, and app-launcher's 
 | `queue[].after` | Conditions `drain` waits for before starting the row, single-space separated, all must hold: `<repo>#<N>` (that issue is `merged` in the plan, or closed on GitHub) and `no-lane:<repo>` (no live worker session in that repo). The writer normalizes commas to spaces and refuses anything else. |
 | `queue[].kind` | Why a `parked` row is parked: `owner` (Roberto's step; the issue carries `needs-owner`, which is what lists it in the Board's "Waiting for start"), `umbrella` (kept open on purpose) or `blocked-by`. Optional so older files load; the writer sets it and drops it when the row leaves `parked`. |
 | `queue[].blocked_by` | `repo#N` the row waits on; present exactly when `kind` is `blocked-by`. |
-| `lanes[].model` / `queue[].model` | The model the lane or build item runs on: `opus` \| `sonnet`, picked per task by `docs/model-tiers.md`. Optional, so older files stay valid. |
+| `lanes[].model` / `queue[].model` | The model the lane or build item runs on: any name `dispatch --model` accepts (`skills/_lib/chief/models.py`), picked per task by `docs/model-tiers.md`. Optional, so older files stay valid. |
 | `waiting_on_roberto[]` | `text` required: the short card line. `ref` optional and qualified (`repo#N`). Everything below is optional too. |
 | `waiting_on_roberto[].id` | Stable, unique within the list: a lowercase letter, then up to 31 letters, digits or hyphens. The writer assigns the next `q<N>` when none is given. Older files may have items without one. |
 | `waiting_on_roberto[].asked_at` | `YYYY-MM-DD` (UTC) the question was asked, stamped by the writer; the Board shows it beside the question. Older items have none. |
@@ -54,6 +54,12 @@ The contract between the fleet chief, which writes the plan, and app-launcher's 
 | `waiting_on_roberto[].question` / `detail` / `recommendation` | The full question, descriptive context, and the chief's recommendation. One line each, at most 1000 characters. |
 | `waiting_on_roberto[].options[]` | 0–4 choices: `label` required (at most 80 characters, unique), `description` optional, `recommended` optional bool. At most one is recommended unless `multi`. |
 | `waiting_on_roberto[].multi` | `true` when more than one option may be chosen; needs `options`. |
+| `reminders[]` | Optional, absent when there is none: the chief's follow-ups to itself ([Reminders](#reminders)). `id`, `ref`, `when`, `note` and `set_at` required, `fired_at` optional. |
+| `reminders[].id` | 32 lowercase hex characters, assigned by the writer. It is also the id of the mailbox event the reminder becomes. |
+| `reminders[].ref` | The issue to follow up, qualified (`repo#N`). |
+| `reminders[].when` | `YYYY-MM-DDTHH:MM:SSZ`, or `after-job:<job id>` with the launcher's Job id. |
+| `reminders[].note` | What to do when it fires: one line, at most 200 characters. |
+| `reminders[].set_at` / `fired_at` | UTC, `YYYY-MM-DDTHH:MM:SSZ`: when it was set, and when its event was published. No `fired_at` means it is still pending. |
 
 The writer is stricter than the readers. It writes only these fields, single-line strings (at most 200 characters unless a row above says otherwise), and the listed statuses.
 
@@ -83,6 +89,22 @@ The Board's "Waiting for start" is the open questions plus every issue carrying 
 - `--kind owner` also reads the issue and refuses unless it carries `needs-owner` (put it there with `owner_check mark`); an unreadable issue is refused as not confirmed, never passed.
 - `--kind umbrella` is an issue kept open on purpose. `--kind "blocked-by <repo>#<N>"` is work waiting on another issue. Neither is on the owner's list.
 - A row already parked keeps its kind through `--note` and `--title` edits; a row written before kinds existed loads and can be edited until `skills/_lib/chief/migrate_parked.py` places it (a dry run by default; `--apply` writes the kinds it can place and prints the `owner_check mark` command for an owner row that lacks the label).
+
+## Reminders
+
+A reminder is stored here and delivered as one `reminder` mailbox event ([chief-mailbox.md](chief-mailbox.md#reminder-events-kind-reminder)), so it rings like any other event and never starts a lane by itself. It lives in the plan rather than a file of its own because the launcher already reads the plan each tick, and the list is left out when empty, so a plan with no reminder keeps the shape of one written without the field.
+
+`plan remind` takes an ISO time with `Z` or an explicit offset and stores it as UTC. A time with no offset is refused, as are an unknown `ref` shape, an empty or over-long note and a malformed Job id: exit 2, nothing written. `plan remind --list` prints every row (fired ones included), `plan remind --drop <id>` removes one by id or a unique prefix, and `plan clear` removes them all with the rest of the plan. A fired row is kept as proof of delivery until the first `plan remind` more than 14 days later.
+
+`plan fire-reminders` owns the rule for what is due. It is the launcher's call, made when a pending reminder may be due:
+
+- A time reminder is due once `--now` (default: the clock) reaches its `when`.
+- An `after-job` reminder is due once a run of that Job has finished strictly after `set_at`, compared in whole seconds, whatever its outcome. The earliest such run is the one its event names. The runs come from `--runs <path>` (`-` reads stdin): `{"<job id>": [{"run_id": "…", "finished_at": "<ISO time with Z or an offset>", "outcome": "…"}]}`. An empty list means no finished run.
+- A Job the facts do not name, a `null` list, unreadable facts, or a record missing any of the three fields with no readable later run beside it, is `unknown`: the reminder stays pending and is named on a `REMINDER_UNKNOWN=<id> … reason=…` line, never counted as due or as not due.
+- Each due reminder's event is published and `fired_at` is set inside one hold of the plan's lock, so a second evaluation publishes nothing. A crash between the two leaves the row pending: the next evaluation finds the event still unacked and only marks the row, or, if it was already acked, publishes it again under the same id, which the chief dedupes. An event that cannot be written leaves the row pending as `unknown`.
+- Nothing due writes nothing, so `updated_at` still says when the plan last changed. The events go into the `chief-inbox/` beside the plan file.
+
+It prints `REMINDER_FIRED=<id> <ref> when=…` per published event and ends with `REMINDERS=evaluated fired=<n> pending=<n> unknown=<n>`. Exit 0, or 1 when any is unknown. A plan that cannot be read or locked prints `REMINDERS=unknown reason=…` and exits 1; a malformed `--now` exits 2.
 
 ## Reader rules
 
@@ -114,7 +136,11 @@ chief_ops.py plan ask "<question>" [--repo R] [--ref R#N] [--detail "…"] [--re
     [--option "Label::description" …(≤4)] [--recommended "Label"] [--multi] [--id ID] [--text "card line"]
 chief_ops.py plan lane fleet-config building --item "skill:upstream-sync"   # a skill-run lane: no issue, so the item names the skill (the Board card shows it as plain text, no link)
 chief_ops.py plan unwait q2                     # or the 1-based index, the repo#N ref, or the exact text; no match prints UNWAIT=none, exit 0
+chief_ops.py plan remind app-launcher#1273 --when 2026-12-03T03:00:00Z --note "check the smoke result, then close it"   # or --when after-job:<job id>
+chief_ops.py plan remind --list
+chief_ops.py plan remind --drop <id>
+chief_ops.py plan fire-reminders [--now <ISO time>] [--runs <path|->]   # the launcher's call
 chief_ops.py plan clear
 ```
 
-Success prints one line, `PLAN=written lanes=… queue=… waiting=… updated_at=…`; `wait` and `ask` append the new item's ` id=…`; `prune` prefixes ` PRUNED=<n>` (0 when nothing matched, the file is still re-stamped). `chief_plan.prune_plan_file(path, statuses=("merged",))` is the same operation through the locked writer for in-process callers (the Board's clear-merged button), so the app never writes the plan file itself. `plan set <repo#N> --status merged|parked` also drops the repo's lane when its `item` is that `#N` and prints `PLAN_LANE=dropped repo=<r>` (or `PLAN_LANE=none`) after the summary line. `chief_ops.py stop <sid>` does the same for a confirmed stop: it drops the lane whose `session` is that session (a full id or its 8-char prefix), else the repo's lane when the board shows no other live session there, and prints `PLAN_LANE=dropped repo=<r>`, `PLAN_LANE=none` or `PLAN_LANE=unknown reason=…` (unreadable plan or board; the row stays); a stop that is `UNCONFIRMED` or `STILL_LIVE` leaves it. `drain` prints `PLAN_LANE_STALE=<repo> session=<sid|none>` for each lane no live session backs (one dispatched in the last ten minutes is exempt while its card is not on the board yet), or `PLAN_LANE_STALE=unknown reason=board-unreadable` when the board cannot be read. `show` prints the plan as JSON with one row per line. A refusal prints `ERROR: <reason>` to stderr and exits 2.
+Success prints one line, `PLAN=written lanes=… queue=… waiting=… updated_at=…`; `wait`, `ask` and `remind` append the item's ` id=…`; `prune` prefixes ` PRUNED=<n>` (0 when nothing matched, the file is still re-stamped). `chief_plan.prune_plan_file(path, statuses=("merged",))` is the same operation through the locked writer for in-process callers (the Board's clear-merged button), so the app never writes the plan file itself. `plan set <repo#N> --status merged|parked` also drops the repo's lane when its `item` is that `#N` and prints `PLAN_LANE=dropped repo=<r>` (or `PLAN_LANE=none`) after the summary line. `chief_ops.py stop <sid>` does the same for a confirmed stop: it drops the lane whose `session` is that session (a full id or its 8-char prefix), else the repo's lane when the board shows no other live session there, and prints `PLAN_LANE=dropped repo=<r>`, `PLAN_LANE=none` or `PLAN_LANE=unknown reason=…` (unreadable plan or board; the row stays); a stop that is `UNCONFIRMED` or `STILL_LIVE` leaves it. `drain` prints `PLAN_LANE_STALE=<repo> session=<sid|none>` for each lane no live session backs (one dispatched in the last ten minutes is exempt while its card is not on the board yet), or `PLAN_LANE_STALE=unknown reason=board-unreadable` when the board cannot be read. `show` prints the plan as JSON with one row per line. A refusal prints `ERROR: <reason>` to stderr and exits 2.

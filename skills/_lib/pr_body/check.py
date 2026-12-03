@@ -3,18 +3,21 @@
 Rules, each refused with its own message naming the fix:
   closing-refs  GitHub's own `closingIssuesReferences` must be exactly the branch's issue, or empty
                 for a PR whose body says `Part of #N` / `Progresses #N` (the keyword matches on
-                substrings, so the prose cannot be trusted to decide)
+                substrings, so the prose cannot be trusted to decide). An issue in another repo
+                (`--issue owner/name#N`) is named in full: a bare `#N` means the PR's own repo
   images        no image markdown, `<img>` or GitHub attachment URL (a private repo passes
                 `--allow-images`)
   attribution   no AI attribution line, trailer or session link
   merge-danger  a well-formed `**Merge danger:**` line (docs/skills/merge-danger.md)
   red-first     a PR whose issue is labelled `bug` needs a `gate_evidence.py check-red` record (the new test
                 failed on a tree other than the fix tree) or a `**Red-first:** exempt · <reason>` line
+  mac-nightly   a gate run that printed `MAC_NIGHTLY: unverified` needs the one
+                `**Mac nightly:** unverified (<paths>)` line; with no such print the body carries no such line
   ticked-box    a ticked test-plan box needs a `DONE` acceptance verdict (`--verdicts`, the file
                 `acceptance_audit.py` tallied) or, for a gate box, a `FRESH` gate_evidence record
 
 Exit 0 pass, 1 refused, 3 NOT CONFIRMED -- the PR, the issue's labels, the verdicts or a gate or red record
-could not be read, which is never a pass. Forward-only: it reads one PR, there is no baseline. stdlib only.
+could not be read, or the Mac nightly state is unknown; neither is a pass. Forward-only: it reads one PR, there is no baseline. stdlib only.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gate_evidence  # noqa: E402
@@ -35,10 +38,21 @@ from git_run import run_gh  # noqa: E402
 # A `gh` read of one PR is a short lookup; past this it is reported unreadable, not waited on.
 GH_TIMEOUT_S = 60
 
+# An issue as seen from the PR: `N` in the PR's own repo, `owner/name#N` (lower-case, since GitHub
+# matches slugs without regard to case) in any other.
+IssueRef = Union[int, str]
+_SLUG = r"[\w.-]+/[\w.-]+"
+_ISSUE_ARG_RE = re.compile(rf"^(?:(?P<slug>{_SLUG})#)?(?P<num>\d+)$")
+_PR_URL_RE = re.compile(rf"^https://github\.com/(?P<slug>{_SLUG})/pull/\d+")
+
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _TICKED_RE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+(.*\S)\s*$")
 _PART_OF_RE = re.compile(r"^\s*(?:part of|progresses)\s+#(\d+)\b", re.IGNORECASE | re.MULTILINE)
+_FULL_PART_OF_RE = re.compile(
+    rf"^\s*(?:part of|progresses)\s+(?:(?P<slug>{_SLUG})#|https://github\.com/(?P<url_slug>{_SLUG})/issues/)(?P<num>\d+)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 _GATE_WORD_RE = re.compile(r"\bgate\b", re.IGNORECASE)
 
 _EXEMPT_RE = re.compile(r"^\*\*Red-first:\*\*\s+exempt\s+·\s+(?P<reason>\S.*)$", re.MULTILINE)
@@ -57,9 +71,14 @@ _IMAGE_RES = (
     re.compile(r"user-attachments/", re.IGNORECASE),
     re.compile(r"user-images\.\w+usercontent\.\w+", re.IGNORECASE),
 )
+# A session id's token mixes digits with both letter cases and ends where it stops; file and symbol
+# names (`session_transcript.py`) do not. A following extension is no excuse: a file named by an id leaks it.
+_SESSION_ID_RE = re.compile(
+    r"\bsession_(?=[0-9A-Za-z]*[0-9])(?=[0-9A-Za-z]*[a-z])(?=[0-9A-Za-z]*[A-Z])[0-9A-Za-z]{10,}(?![0-9A-Za-z_])"
+)
 _ATTRIBUTION_RES = (
     (re.compile(r"\bclaude\.ai/(?:code|chat|share)/\S*", re.IGNORECASE), "a claude.ai session link"),
-    (re.compile(r"\bsession_[0-9A-Za-z]{10,}"), "a session id"),
+    (_SESSION_ID_RE, "a session id"),
     (re.compile(r"generated with\s+\[?claude", re.IGNORECASE), "a `Generated with Claude Code` line"),
     (re.compile(r"^\s*co-authored-by:.*(?:claude|anthropic|codex|openai|copilot|gpt|gemini|grok)",
                 re.IGNORECASE | re.MULTILINE), "a `Co-Authored-By` trailer naming an AI"),
@@ -98,6 +117,23 @@ def _red_findings(red_state: str) -> Tuple[List[str], List[str]]:
     return [f"red-first: this bug PR has no red-first evidence: {why}; {_red_how()}"], []
 
 
+def _mac_findings(body: str, state: str, paths: List[str], reason: str) -> Tuple[List[str], List[str]]:
+    if state == "unknown":
+        return [], [f"mac-nightly: whether the Mac nightly is unverified for this diff is unknown: {reason}"]
+    claims = [line.replace("`", "").strip() for line in prose(body, inline_code=False).splitlines()
+              if line.startswith("**Mac nightly:**")]
+    if state == "unverified":
+        want = gate_evidence.mac_nightly_line(paths)
+        if claims == [want]:
+            return [], []
+        return [f"mac-nightly: the gate reported a probe change; the body needs exactly one line `{want}`, "
+                f"on its own line next to the gate result"], []
+    if claims:
+        return ["mac-nightly: the gate reported no probe change; delete the `**Mac nightly:**` line "
+                "(no print means no claim, never `verified`)"], []
+    return [], []
+
+
 def prose(body: str, *, inline_code: bool = True) -> str:
     """The body without fenced blocks (and inline code unless kept), so a rule quoted as code is not a violation."""
     kept: List[str] = []
@@ -125,21 +161,45 @@ def _done_criteria(verdicts: List[Dict[str, Any]]) -> List[str]:
             if re.sub(r"[\s_]+", " ", str(v.get("verdict") or "")).strip().upper() == "DONE"]
 
 
-def _closing_findings(closing: List[int], issue: int, body: str) -> List[str]:
+def issue_ref(slug: str, number: int, pr_repo: str) -> IssueRef:
+    return number if slug.lower() == pr_repo.lower() else f"{slug.lower()}#{number}"
+
+
+def _show(ref: IssueRef) -> str:
+    return f"#{ref}" if isinstance(ref, int) else ref
+
+
+def _missing_closing(issue: IssueRef, body: str) -> List[str]:
+    """The findings for a PR GitHub sees closing nothing: it must say it only advances the issue."""
+    text = prose(body)
+    bare = {int(n) for n in _PART_OF_RE.findall(text)}
+    if isinstance(issue, int):
+        if issue in bare:
+            return []
+    else:
+        number = int(issue.rpartition("#")[2])
+        if number in bare:
+            return [f"closing-refs: `Part of #{number}` names #{number} in this PR's repo, not the branch's issue; "
+                    f"write `Part of {issue}` instead"]
+        if any(issue_ref(m["slug"] or m["url_slug"], int(m["num"]), "") == issue for m in _FULL_PART_OF_RE.finditer(text)):
+            return []
+    shown = _show(issue)
+    return [f"closing-refs: GitHub sees this PR closing nothing; add `Closes {shown}` if it finishes the issue, "
+            f"or `Part of {shown}` if it only advances it"]
+
+
+def _closing_findings(closing: List[IssueRef], issue: IssueRef, body: str) -> List[str]:
     refs = set(closing)
     if refs == {issue}:
         return []
-    part_of = {int(n) for n in _PART_OF_RE.findall(prose(body))}
     if not refs:
-        if issue in part_of:
-            return []
-        return [f"closing-refs: GitHub sees this PR closing nothing; add `Closes #{issue}` if it finishes the issue, "
-                f"or `Part of #{issue}` if it only advances it"]
-    others = ", ".join(f"#{n}" for n in sorted(refs - {issue}))
+        return _missing_closing(issue, body)
+    shown = _show(issue)
+    others = ", ".join(_show(r) for r in dict.fromkeys(closing) if r != issue)
     if issue not in refs:
-        return [f"closing-refs: GitHub sees this PR closing {others}, not the branch's issue #{issue}; "
-                f"reword so only `Closes #{issue}` is a closing keyword (use `Part of` for the rest)"]
-    return [f"closing-refs: GitHub sees this PR also closing {others}; keep `Closes #{issue}` and use "
+        return [f"closing-refs: GitHub sees this PR closing {others}, not the branch's issue {shown}; "
+                f"reword so only `Closes {shown}` is a closing keyword (use `Part of` for the rest)"]
+    return [f"closing-refs: GitHub sees this PR also closing {others}; keep `Closes {shown}` and use "
             f"`Part of` for the rest"]
 
 
@@ -166,8 +226,8 @@ def _box_findings(boxes: List[str], verdicts: List[Dict[str, Any]], gate_state: 
 
 
 def evaluate(
-    body: str, *, closing: List[int], issue: int, verdicts: List[Dict[str, Any]], gate_state: str, allow_images: bool,
-    is_bug: bool = False, red_state: str = "MISSING",
+    body: str, *, closing: List[IssueRef], issue: IssueRef, verdicts: List[Dict[str, Any]], gate_state: str, allow_images: bool,
+    is_bug: bool = False, red_state: str = "MISSING", mac: Tuple[str, List[str], str] = ("none", [], ""),
 ) -> Tuple[List[str], List[str]]:
     """``(refused, unconfirmed)``: one ``<rule>: <fix>`` line per violation, one line per unestablished fact."""
     refused = _closing_findings(closing, issue, body)
@@ -185,13 +245,15 @@ def evaluate(
     if is_bug and find_exempt_line(body) is None:
         red_refused, red_unconfirmed = _red_findings(red_state)
         refused, unconfirmed = refused + red_refused, unconfirmed + red_unconfirmed
-    return refused + box_refused, unconfirmed
+    mac_refused, mac_unconfirmed = _mac_findings(body, *mac)
+    return refused + mac_refused + box_refused, unconfirmed + mac_unconfirmed
 
 
-def parse_pr(raw: str) -> Tuple[str, List[int]]:
-    """``(body, closing issue numbers)`` from `gh pr view --json body,closingIssuesReferences`.
+def parse_pr(raw: str) -> Tuple[str, str, List[IssueRef]]:
+    """``(body, the PR's owner/name, closing refs)`` from `gh pr view --json body,closingIssuesReferences,url`.
 
-    A payload missing either field raises ``ValueError``: an absent list is not an empty one.
+    A payload missing a field raises ``ValueError`` (``KeyError`` for a ref with no repository): an
+    absent list is not an empty one, and a ref with no repository is not one in the PR's repo.
     """
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("body"), str):
@@ -199,11 +261,16 @@ def parse_pr(raw: str) -> Tuple[str, List[int]]:
     refs = data.get("closingIssuesReferences")
     if not isinstance(refs, list):
         raise ValueError("no closingIssuesReferences in the PR payload")
-    return data["body"], [int(r["number"]) for r in refs]
+    url = _PR_URL_RE.match(str(data.get("url") or ""))
+    if not url:
+        raise ValueError("no PR url in the PR payload")
+    pr_repo = url["slug"].lower()
+    return data["body"], pr_repo, [
+        issue_ref(f"{r['repository']['owner']['login']}/{r['repository']['name']}", int(r["number"]), pr_repo) for r in refs]
 
 
-def _read_pr(pr: str, repo: Optional[str]) -> Tuple[str, List[int]]:
-    args = ["pr", "view", pr, "--json", "body,closingIssuesReferences"]
+def _read_pr(pr: str, repo: Optional[str]) -> Tuple[str, str, List[IssueRef]]:
+    args = ["pr", "view", pr, "--json", "body,closingIssuesReferences,url"]
     if repo:
         args += ["--repo", repo]
     try:
@@ -244,6 +311,14 @@ def _read_verdicts(path: Optional[Path]) -> List[Dict[str, Any]]:
     return [d for d in data if isinstance(d, dict)]
 
 
+def _issue_arg(text: str) -> Tuple[Optional[str], int]:
+    """``(owner/name or None, N)`` from `N` or `owner/name#N`."""
+    match = _ISSUE_ARG_RE.match(text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"expected <N> or <owner>/<name>#<N>, got {text!r}")
+    return match["slug"], int(match["num"])
+
+
 def _not_confirmed(reason: str) -> int:
     print(f"PR_BODY=not_confirmed reason={reason}")
     return 3
@@ -253,8 +328,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ensure_utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--pr", required=True, help="PR number, URL or branch")
-    parser.add_argument("--issue", type=int, required=True, help="the branch's issue number")
-    parser.add_argument("--repo", help="owner/name when not the current checkout")
+    parser.add_argument("--issue", type=_issue_arg, required=True,
+                        help="the branch's issue: N, or owner/name#N when it lives in another repo than the PR")
+    parser.add_argument("--repo", help="the PR's owner/name when not the current checkout")
     parser.add_argument("--verdicts", type=Path, help="the filled acceptance_audit.py verdicts JSON")
     parser.add_argument("--gate-repo", type=Path, default=Path.cwd(), help="checkout whose gate record backs a gate box")
     parser.add_argument("--gate-label", default="gate")
@@ -263,7 +339,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        body, closing = _read_pr(args.pr, args.repo)
+        body, pr_repo, closing = _read_pr(args.pr, args.repo)
     except ValueError as exc:
         return _not_confirmed(f"the PR could not be read: {exc}")
     boxes = ticked_boxes(body)
@@ -277,16 +353,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     if any(_GATE_WORD_RE.search(b) for b in boxes):
         gate_state, _ = gate_evidence.check(args.gate_repo.resolve(), args.gate_label)
 
+    slug, number = args.issue
+    issue = number if slug is None else issue_ref(slug, number, pr_repo)
     is_bug, red_state = False, "MISSING"
     try:
-        is_bug = "bug" in _read_issue_labels(args.issue, args.repo)
+        is_bug = "bug" in _read_issue_labels(number, slug or args.repo)
     except ValueError as exc:
         return _not_confirmed(f"the issue's labels could not be read: {exc}")
     if is_bug and find_exempt_line(body) is None:
         red_state, _ = gate_evidence.check_red(args.gate_repo.resolve(), args.red_label)
 
-    refused, unconfirmed = evaluate(body, closing=closing, issue=args.issue, verdicts=verdicts, gate_state=gate_state,
-                                    allow_images=args.allow_images, is_bug=is_bug, red_state=red_state)
+    refused, unconfirmed = evaluate(body, closing=closing, issue=issue, verdicts=verdicts, gate_state=gate_state,
+                                    allow_images=args.allow_images, is_bug=is_bug, red_state=red_state,
+                                    mac=gate_evidence.mac_nightly_state(args.gate_repo.resolve(), args.gate_label))
     if refused:
         print("PR_BODY=refused")
         for line in refused:

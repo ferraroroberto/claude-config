@@ -120,8 +120,8 @@ is_hub              = true
 [app-launcher-lite]
 cwd_prefix          = "E:/automation/app-launcher-lite"
 webapp_port         = 8465
-# Plain HTTP until webapp/certificates/ holds a pair (its serve_over = "auto").
-browser_scheme      = "http"
+# Serves HTTPS with HTTP/2 (its serve_over = "auto" finds webapp/certificates/).
+browser_scheme      = "https"
 # The recipe respawns the webapp only; the session host keeps running.
 session_host_port   = 8466
 tray_cmd            = "tray.bat"
@@ -176,13 +176,23 @@ cwd_prefix = "E:/automation/externalrisk"
 cwd_prefix = "E:/automation/facilitation-shuffle"
 
 [facilitation-suite]
-cwd_prefix = "E:/automation/facilitation-suite"
+cwd_prefix          = "E:/automation/facilitation-suite"
+webapp_port         = 8449
+browser_scheme      = "https"
+tray_cmd            = "tray.bat"
+restart_cmd         = '& .\tray.bat --restart'
+api_version_path    = "/api/version"
 
 [family-accounting]
 cwd_prefix = "E:/automation/family-accounting"
 
 [github-copilot-usage]
-cwd_prefix = "E:/automation/github-copilot-usage"
+cwd_prefix          = "E:/automation/github-copilot-usage"
+webapp_port         = 8377
+browser_scheme      = "http"
+tray_cmd            = "tray.bat"
+restart_cmd         = '& .\tray.bat --restart'
+api_version_path    = "/api/version"
 
 [gitlab-to-github-migrator]
 cwd_prefix = "E:/automation/gitlab-to-github-migrator"
@@ -196,7 +206,9 @@ api_version_path = "/api/version"
 restart_cmd         = '& .\.venv\Scripts\python.exe -c "from app.tray.manager import WebappManager; WebappManager().start(wait=True)"'
 
 [illustration-color-edit]
-cwd_prefix = "E:/automation/illustration-color-edit"
+cwd_prefix     = "E:/automation/illustration-color-edit"
+webapp_port    = 8503
+browser_scheme = "http"
 
 [inspiration-system]
 cwd_prefix = "E:/automation/inspiration-system"
@@ -237,6 +249,10 @@ gate_cmd            = "npm run verify"
 
 [overmark]
 cwd_prefix          = "E:/automation/overmark"
+# The tray's loopback settings server: what the landing check probes.
+webapp_port         = 8467
+browser_scheme      = "http"
+api_version_path    = "/api/version"
 gate_cmd            = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -File scripts/verify-before-ship.ps1"
 
 [oracle-to-gcp]
@@ -311,8 +327,9 @@ api_version_path    = "/api/version"
 
 [global]
 # Ports no port-scoped kill may touch: 8000 the LLM hub, 8090 whisper-server,
-# 8446 the app-launcher session-host (killing it kills every live session).
-never_kill_ports = [8000, 8090, 8446]
+# 8446 the app-launcher session-host and 8466 the app-launcher-lite one
+# (killing either kills every live session it holds).
+never_kill_ports = [8000, 8090, 8446, 8466]
 telegram_chat           = "-1004408175579"   # fallback when a category chat is unset
 telegram_chat_attention = "-1004408175579"   # come-look pings
 telegram_chat_log       = "-1004387099086"   # activity record and weekly digests
@@ -320,6 +337,10 @@ telegram_chat_log       = "-1004387099086"   # activity record and weekly digest
 # file (.env, *config*.json, ...). A false positive is fixed here, at once:
 #   secret_read_allow = ["*/some-repo/config/public_config.json"]   # path globs that may print
 #   secret_read_guard = false                                       # read sink off; commit/publish sinks stay on
+# safe_kill_guard refuses these inside a scheduled run, where the restarted app
+# would die with the run (detached_restart.py is the way through). Default shown;
+# [] turns the rule off.
+#   scheduled_restart_commands = ["tray.bat --restart"]
 
 # Fleet scope. A repo listed here is dormant: out of every fleet-wide run and
 # off the architecture and config maps. Hooks still know it, and a run that
@@ -340,6 +361,7 @@ architecture_ignore = [
   "mass-html-to-markdown",
   "mcp-personal-onedrive",
   "pvgis",
+  "website",                # no card on the maps yet; named runs still reach it
   "email-archiver",         # retired: superseded by folder-explorer; local folder kept for hand deletion
 ]
 

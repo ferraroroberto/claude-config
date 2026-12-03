@@ -97,6 +97,15 @@ with tempfile.TemporaryDirectory() as td:
         "# unit tests for the e2e tooling; mentions playwright in prose only\ndef test_x(): pass\n",
         encoding="utf-8")
     check(er.suite_state(tool) == "absent", "tooling-only tests/e2e is not a browser suite")
+    # a capture helper kept beside the tests is not part of a suite
+    (tool / "tests" / "e2e" / "_paced_browser.py").write_text(
+        "from playwright.sync_api import Page\n", encoding="utf-8")
+    check(er.suite_state(tool) == "absent", "a helper-only playwright import -> suite absent")
+    for member in ("conftest.py", "test_browser.py"):
+        (tool / "tests" / "e2e" / member).write_text(
+            "from playwright.sync_api import Page\n", encoding="utf-8")
+        check(er.suite_state(tool) == "present", f"a playwright import in {member} -> suite present")
+        (tool / "tests" / "e2e" / member).unlink()
 
     # ---- probe output shape ----
     rc, out = _capture(er.cmd_probe, api, scaffold)

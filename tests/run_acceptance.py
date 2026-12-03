@@ -25,7 +25,9 @@ lint ratchet (`instruction_ratchet_gate`), the stale-doc-reference ratchet
 (`doc_refs_ratchet_gate`), the unreferenced-definition ratchet
 (`dead_code_ratchet_gate`), the fleet-convention rule ratchet
 (`conventions_ratchet_gate`), the request-budget ratchet
-(`request_budget_ratchet_gate`), the runtime-write ratchet and the snapshot/probe
+(`request_budget_ratchet_gate`), the glossary ratchet
+(`glossary/glossary_ratchet_gate`), the personal-data ratchet
+(`personal_data/personal_data_ratchet_gate`), the runtime-write ratchet and the snapshot/probe
 bracket around the whole run (`runtime_write/runtime_write_ratchet_gate`), the
 fleet-scope enumeration guard (`fleet_scope_guard`), the ratchet and skills
 index drift check (`docs_index/`), the foreign-tool-id-leak
@@ -131,7 +133,10 @@ from acceptance.docs_index.index_drift_checks import _docs_index_check  # noqa: 
 from acceptance.docs_ratchet_gate import _docs_ratchet_check  # noqa: E402
 from acceptance.fleet_map.fleet_contracts_checks import _fleet_contracts_check  # noqa: E402
 from acceptance.fleet_map.fleet_guide_checks import _fleet_guide_check  # noqa: E402
+from acceptance.fleet_map.sweep_spawn_checks import _sweep_spawn_check  # noqa: E402
+from acceptance.fleet_map.webapp_port_guard import _webapp_port_check  # noqa: E402
 from acceptance.fleet_scope_guard import _fleet_scope_guard_check  # noqa: E402
+from acceptance.glossary.glossary_ratchet_gate import _glossary_ratchet_check  # noqa: E402
 from acceptance.guard_checks.attribution_scan_checks import (
     _attribution_scan_unit_checks,  # noqa: E402
 )
@@ -145,6 +150,8 @@ from acceptance.guard_checks.restart_cmd_checks import (  # noqa: E402
 from acceptance.guard_checks.safe_kill_checks import (  # noqa: E402
     _safe_kill_force_push_unit_checks,
     _safe_kill_git_bypass_unit_checks,
+    _safe_kill_scheduled_restart_checks,
+    _safe_kill_template_port_checks,
 )
 from acceptance.guard_checks.secret_read_checks import _secret_read_unit_checks  # noqa: E402
 from acceptance.guard_checks.venv_guard_checks import (  # noqa: E402
@@ -166,6 +173,9 @@ from acceptance.notify_checks.codex_attention_checks import (  # noqa: E402
 from acceptance.notify_checks.network_isolation_checks import (  # noqa: E402
     _notify_network_isolation_unit_checks,
 )
+from acceptance.personal_data.personal_data_ratchet_gate import (  # noqa: E402
+    _personal_data_ratchet_check,
+)
 from acceptance.prose_guards.skill_rule_checks import (  # noqa: E402
     _acceptance_audit_wiring_check,
     _chief_wake_check,
@@ -178,6 +188,10 @@ from acceptance.prose_guards.skill_rule_checks import (  # noqa: E402
 )
 from acceptance.request_budget.request_budget_ratchet_gate import (  # noqa: E402
     _request_budget_ratchet_check,
+)
+from acceptance.run_env.git_config import (  # noqa: E402
+    _git_global_config_check,
+    isolated_global_config,
 )
 from acceptance.run_history.tally import Tally  # noqa: E402
 from acceptance.runtime_write.runtime_write_ratchet_gate import (  # noqa: E402
@@ -198,6 +212,7 @@ from acceptance.standalone_dispatch import _STANDALONE_UNIT_CHECKS  # noqa: E402
 from acceptance.static_ratchet_gate import _static_ratchet_check  # noqa: E402
 from acceptance.structure_ratchet_gate import _structure_ratchet_check  # noqa: E402
 from acceptance.system_map_coverage import _system_map_coverage_check  # noqa: E402
+from acceptance.test_value.clone_parity_gate import _clone_spawn_parity_check  # noqa: E402
 from acceptance.test_value.test_value_ratchet_gate import _test_value_ratchet_check  # noqa: E402
 from acceptance.tree_boundary import _hooks_tree_boundary_check  # noqa: E402
 from acceptance.wire_checks.tool_id_leak_scanner import _tool_id_leak_unit_check  # noqa: E402
@@ -206,6 +221,7 @@ _RATCHET_CHECKS = (
     _static_ratchet_check, _docs_ratchet_check, _structure_ratchet_check, _comment_ratchet_check,
     _instruction_ratchet_check, _instruction_delta_check, _doc_refs_ratchet_check, _dead_code_ratchet_check,
     _conventions_ratchet_check, _runtime_write_ratchet_check, _request_budget_ratchet_check,
+    _glossary_ratchet_check, _personal_data_ratchet_check,
 )
 # One named home per shared behaviour, no private copies: the single-home scan and
 # the git global-option walk it points at. The dead-function scan keeps the home
@@ -309,6 +325,8 @@ def _run_guard_checks(tally: Tally) -> None:
     # ---- safe_kill_guard: force-push blocks on the pushed ref (#562) ----
     tally.run_unit(_safe_kill_force_push_unit_checks)
     tally.run_unit(_safe_kill_git_bypass_unit_checks)  # #1303
+    tally.run_unit(_safe_kill_template_port_checks)  # #2281
+    tally.run_unit(_safe_kill_scheduled_restart_checks)  # #2154
     tally.run_unit(_attribution_scan_unit_checks)  # #1914
     tally.run_unit(_venv_junction_guard_unit_checks)
 
@@ -375,9 +393,16 @@ def _run_repo_guards(tally: Tally) -> None:
     # there is no fleet beside this checkout to compare against.
     tally.run_unit3(_fleet_membership_drift_check)
 
+    # ---- a .fleet.toml port has a matching webapp_port in the example; an
+    # unread sibling declaration counts as skipped (fleet-config#2368).
+    tally.run_unit3(_webapp_port_check)
+
     # ---- an active repo needs a recognised gate, or it is dormant. Advisory:
     # the inputs are sibling checkouts (fleet-config#562).
     tally.run_unit3(_fleet_gate_check)
+
+    # ---- the sweeps over sibling checkouts cost the same however big the fleet is ----
+    tally.run_unit(_sweep_spawn_check)
 
     # ---- the machine-local registry and its tracked example agree ----
     tally.run_unit(_projects_toml_contract_check)
@@ -497,17 +522,22 @@ def main() -> int:
 def _run_all() -> int:
     seed_fleet_list_env()
     tally = Tally()
-    # The runtime write bracket spans every check, so a log or state file any of
-    # them leaves under a code folder fails the probe by name.
-    tally.run_unit(_runtime_write_snapshot_check)
-    # Every check but the last two runs with its in-process state dir redirected, so the run's own state
-    # writes are attributable and a live session's are not mistaken for them.
-    with state_dir_redirected():
-        _run_checks(tally)
-    # Last but the probe: it reads this run's live unit and spawn reports, so every other unit is in them,
-    # and the machine's unit ledger and coverage map, which live in the real state dir.
-    tally.run_unit(_test_value_ratchet_check)
-    tally.run_unit(_runtime_write_probe_check)
+    # Every check's git works on a copy of the global config: none can write the user's.
+    with isolated_global_config():
+        # The runtime write bracket spans every check, so a log or state file any of
+        # them leaves under a code folder fails the probe by name.
+        tally.run_unit(_runtime_write_snapshot_check)
+        # Every check but the last two runs with its in-process state dir redirected, so the run's own state
+        # writes are attributable and a live session's are not mistaken for them.
+        with state_dir_redirected():
+            _run_checks(tally)
+        # After every other check, so a global config write by any of them is seen.
+        tally.run_unit(_git_global_config_check)
+        # Last but the probe: it reads this run's live unit and spawn reports, so every other unit is in them,
+        # and the machine's unit ledger, coverage map and fresh-clone counts, which live in the real state dir.
+        tally.run_unit(_clone_spawn_parity_check)
+        tally.run_unit(_test_value_ratchet_check)
+        tally.run_unit(_runtime_write_probe_check)
 
     print()
     print(f"Total: {tally.total} | Failed: {tally.failures} | Skipped: {tally.skipped}")

@@ -52,6 +52,7 @@ The trio and `/handoff-commit` are specified by their own `SKILL.md`, whose alwa
 - [`/retro-fleet`](skills/retro-fleet.md) — every agent session log mined for repeat errors, one scored check proposal and Board ask each, nothing filed
 - [`/learning-log`](skills/learning-log.md) — weekly journey and productivity lens over the GitHub work stream
 - [`/fleet-health`](skills/fleet-health.md) — weekly hardware checkup of every fleet machine
+- [`/handover-distill`](skills/handover-distill.md) — weekly distill of the chief's handover log into a current-state file plus a dated archive
 - [`/weekly-burst`](skills/weekly-burst.md) — the burn, load and wall-clock acceptance units plus a fresh-clone hermetic re-run, once a week
 - [`/sota-watch`](skills/sota-watch.md) — recurring state-of-the-art watch over adopted choices
 - [`/inspiration-scan`](skills/inspiration-scan.md) — daily digest of ideas from the sources the owner follows
@@ -70,7 +71,8 @@ The trio and `/handoff-commit` are specified by their own `SKILL.md`, whose alwa
 - [Proposal reports (scored page + one Board ask per suggestion)](proposal-reports.md) — `proposal_report/`: impact/effort quadrant page, filters, one `plan ask` per item with a link, no repeats
 - [Gate evidence (a green bound to the tree it ran against)](skills/gate-evidence.md) — `gate_evidence.py`: a pass bound to a content hash
 - [Instruction delta (prose growth as a reported fact)](skills/instruction-delta.md) — `instruction_delta/delta.py`: net instruction-line change of a branch, in the gate and the PR body
-- [PR-body check (closing refs, images, attribution, ticked boxes, merge danger)](skills/pr-body-check.md) — `pr_body/check.py`: `/issue-finish` refuses a PR body that breaks a rule, naming the fix
+- [PR-body check (closing refs, images, attribution, ticked boxes, merge danger, Mac nightly)](skills/pr-body-check.md) — `pr_body/check.py`: `/issue-finish` refuses a PR body that breaks a rule, naming the fix
+- Avoided-word flag for issue text — `glossary_check/cli.py`: `/issue-add` runs it on the raw input and the draft; an unreadable glossary is `unknown`, never clear ([why](skills/issue-grill.md#glossary-entries))
 - [Debug tags (temporary debug output never merges)](skills/debug-tags.md) — `debug_tags/check.py`: a branch that still adds a tagged debug line is refused before the PR
 - [Skip delta (a gate that covered less, saying so)](skills/skip-delta.md) — `skip_delta.py`: merge verification that names what it skipped
 - [Design review core (rendered facts, scored from data)](skills/design-review-core.md) — `design_review/` measure, eval, judgment, ledger, filing, fleet and inventory stages

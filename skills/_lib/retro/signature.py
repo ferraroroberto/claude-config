@@ -6,7 +6,8 @@ line (`Exit code 2`) found anywhere in the result, a harness's own error wording
 the result's first line, or the hook or ratchet the text names. Paths, numbers, ids
 and quoted strings in it are masked, so two errors that differ only there match.
 Anything else falls back to the span the error class matched, which is pattern text.
-stdlib only.
+A bare non-zero exit says nothing by itself, so its template is the program the
+call ran, a name from `command_head`'s fixed list. stdlib only.
 """
 
 from __future__ import annotations
@@ -34,8 +35,10 @@ HARNESS_FIRST_LINES: Sequence[Pattern[str]] = tuple(re.compile(p) for p in (
     r"^(?:apply_patch verification failed|failed to parse function arguments|unsupported call)",
     r"^(?:File has not been read yet|File does not exist|String to replace not found|Found \d+ matches of the string)",
 ))
-_RATCHET_HEAD = re.compile(r"^\s*([a-z][a-z ]*?) ratchet: (?!PASS\b)")
-_RATCHET_PASS = re.compile(r"^\s*[a-z][a-z ]*? ratchet: PASS\b")
+_RATCHET_HEAD = re.compile(r"^\s*([a-z][a-z ]*?) ratchet: ")
+#: Headers that report no failure: a pass, and the notes the structure ratchet prints before its verdict.
+_RATCHET_OK = re.compile(r"^\s*[a-z][a-z ]*? ratchet: (?:PASS\b|warning band\b|layout check not applicable\b"
+                         r"|the .+? (?:is|are) not recorded in\b)")
 _RULE = re.compile(r"\[([a-z][a-z0-9 _-]*)\]")
 #: Order matters: quotes and paths go first so the digits inside them are not masked twice.
 _MASKS: Sequence[tuple] = (
@@ -60,14 +63,16 @@ def ratchet_rules(text: str) -> List[str]:
     """`<name>_ratchet:<rule>` for each rule a failing ratchet's output names, in order.
 
     A ratchet prints `<name> ratchet: ...` and then one line per finding carrying its
-    rule id in brackets. A failing header with no rule line records rule `-`.
+    rule id in brackets. A failing header with no rule line records rule `-`. A header
+    that reports no failure closes the block, so its `[warning]` lines name no rule.
     """
     found: List[str] = []
     current: Optional[str] = None
     named = False
     for line in text.splitlines():
-        head = _RATCHET_HEAD.match(line)
-        if head or _RATCHET_PASS.match(line):
+        ok = _RATCHET_OK.match(line)
+        head = None if ok else _RATCHET_HEAD.match(line)
+        if head or ok:
             if current and not named:
                 found.append(f"{current}:-")
             current = f"{head.group(1).strip().replace(' ', '_')}_ratchet" if head else None
@@ -93,11 +98,13 @@ def template(text: str, class_span: str) -> str:
     return mask(class_span) if class_span else "-"
 
 
-def signature(tool: str, cls: str, text: str, class_span: str, hooks: Sequence[str] = ()) -> str:
-    """`tool|class|template` for one failed tool result."""
+def signature(tool: str, cls: str, text: str, class_span: str, hooks: Sequence[str] = (),
+              program: str = "") -> str:
+    """`tool|class|template` for one failed tool result; `program` names a bare exit's template."""
     if cls == "hook_refusal":
         shown = "+".join(hooks) or "unknown"
     else:
         rules = ratchet_rules(text)
-        shown = rules[0] if rules else template(text, class_span)
+        named = program if cls == "exit_nonzero" else ""
+        shown = rules[0] if rules else named or template(text, class_span)
     return f"{tool}|{cls}|{shown}"

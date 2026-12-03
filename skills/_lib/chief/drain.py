@@ -47,6 +47,11 @@ lines and writes nothing: no plan, no ledger, no brief, no dispatch.
 prints `PLAN_LANE_STALE=unknown reason=board-unreadable` and ends the drain with
 `DRAIN=unknown`, never a clean list.
 
+**Worker cap 0** (ad-hoc mode) queues and dispatches nothing: only the stale-lane lines
+print, then `DRAIN=cap-zero`, never a `SLOTS_IDLE=` line, and `slots-idle` answers
+`SLOTS_IDLE=0` before it reads a recorded result or the Board. A `worker_cap` that is not
+a whole number is `unknown`, never 0.
+
 **Idle slots.** When worker slots are still free after the last dispatch, the
 summary is followed by `SLOTS_IDLE=<n> reason=<no-eligible-rows|all-after-unmet|
 dispatch-stopped>` (plus `no_lane_blocked=<repos>` for rows only a live lane holds
@@ -68,6 +73,7 @@ import urllib.error
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
+import chief_managed
 import chief_plan
 import gh_issue_fetch
 from audit_ledger.records import marker_kind
@@ -75,7 +81,7 @@ from fleet_core import fleet_repo_scan
 from fleet_core.hooks_state import state_dir
 from fleet_core.state_rows import iso_z, state_lock, utc_now, write_rows
 
-from . import commands, lane_rows, launcher, rails
+from . import brief_rules, commands, lane_rows, launcher, rails, switches
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +112,8 @@ KIND_MODELS = {
 }
 DEFAULT_MODEL = "sonnet"
 
+SWITCH_KEY = "auto_drain"
+
 # A deferral record, not a findings list: nothing in it is for a lane to fix.
 EXCLUDED_KINDS = frozenset({"cleanup-deferred"})
 # Owner-gated work, and the /codebase-audit ledger, which is not actionable.
@@ -118,21 +126,6 @@ _OPEN_FINDING = re.compile(r"^[ \t]*[-*][ \t]+\[ \][ \t]", re.MULTILINE)
 
 
 # ---- pure decisions -----------------------------------------------------------
-
-def drain_switch(reply: Any) -> Optional[str]:
-    """None when `auto_drain` is on, else the `DRAIN=off` line. Unknown is never on."""
-    settings = reply.get("settings") if isinstance(reply, dict) else None
-    if not isinstance(settings, dict):
-        return "DRAIN=off reason=settings-unreadable"
-    if "auto_drain" not in settings:
-        return "DRAIN=off reason=setting-missing"
-    value = settings["auto_drain"]
-    if value is True:
-        return None
-    if value is False:
-        return "DRAIN=off reason=switch-off"
-    return f"DRAIN=off reason=setting-not-boolean value={json.dumps(value)}"
-
 
 def no_ship_repos(tables: Dict[str, dict]) -> Set[str]:
     """Repos whose merge publishes (`auto_ship = false`), lowercased."""
@@ -410,7 +403,8 @@ def remember(path: Path, adds: List[Dict[str, str]]) -> None:
 
 def write_brief(ref: str, kind: str) -> Path:
     run = RUN_TEMPLATES.get(kind, RUN_TEMPLATE_DEFAULT).read_text(encoding="utf-8")
-    text = BRIEF_TEMPLATE.read_text(encoding="utf-8").replace("__RUN__", run).replace("__REF__", ref).replace("__KIND__", kind)
+    template = brief_rules.render(BRIEF_TEMPLATE.read_text(encoding="utf-8"))
+    text = template.replace("__RUN__", run).replace("__REF__", ref).replace("__KIND__", kind)
     path = state_dir() / BRIEF_DIRNAME / (ref.replace("#", "-") + ".md")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -429,7 +423,7 @@ def _dispatch_one(args: argparse.Namespace, row: Dict[str, Any], brief_file: str
     """`(sid, output)` from one guard-railed `cmd_dispatch`; `sid` None means it did not dispatch."""
     ns = argparse.Namespace(
         repo=row["repo"], number=int(row["ref"][1:]), mode="start", model=row.get("model"),
-        effort=None, brief_file=brief_file, yolo_confirmed=False,
+        effort=None, brief_file=brief_file, yolo_confirmed=False, owner_asked=False,
         allow_during_fleet_job=False, base_url=args.base_url,
     )
     buf = io.StringIO()
@@ -449,7 +443,7 @@ def _dispatch_one(args: argparse.Namespace, row: Dict[str, Any], brief_file: str
 def _busy_repos(columns: Dict[str, Any]) -> Set[str]:
     """Repos a live lane holds, counting a managed lane against its dispatched repo. An unreadable
     managed-state file degrades to folder-only here; `dispatch` refuses on it with its own reason."""
-    managed, _ = commands._chief_managed_rows()
+    managed, _ = chief_managed.read_marks()
     return set(rails.repo_occupancy(columns, exclude_sid=rails.caller_session_id(), managed=managed))
 
 
@@ -487,18 +481,37 @@ def _intake(args: argparse.Namespace, plan_path: Path, ledger_path: Path,
     return doc, ledger, adds
 
 
-def cmd_drain(args: argparse.Namespace, fetch: Optional[Callable] = None) -> int:
+def _cap_is_zero(reply: Dict[str, Any]) -> bool:
+    return rails.read_worker_cap((reply.get("settings") or {}).get("worker_cap")) == 0
+
+
+def _drain_cap_zero(base_url: str, plan_path: Path) -> int:
+    """Ad-hoc mode: no intake, no dispatch, no idle slots; the stale-lane report still runs."""
     try:
-        reply = launcher._request(args.base_url, "/api/board/chief/settings")
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        print(f"DRAIN=off reason=settings-unreadable ({exc})")
-        return 0
-    off = drain_switch(reply)
+        doc = chief_plan.load(plan_path)
+    except (ValueError, OSError) as exc:
+        print(f"PLAN_LANE_STALE=unknown reason=plan-unreadable ({exc})")
+    else:
+        try:
+            columns = launcher._request(base_url, "/api/board").get("columns") or {}
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            columns = None
+        managed = None if columns is None else chief_managed.read_marks()[0]
+        for line in lane_rows.stale_lines(doc, columns, managed):
+            print(line)
+    print("DRAIN=cap-zero")
+    return 0
+
+
+def cmd_drain(args: argparse.Namespace, fetch: Optional[Callable] = None) -> int:
+    reply, off = switches.read_switch(args.base_url, SWITCH_KEY, "DRAIN")
     if off is not None:
         print(off)
         return 0
 
     plan_path = Path(args.plan_file) if args.plan_file else chief_plan.plan_file()
+    if _cap_is_zero(reply):
+        return _drain_cap_zero(args.base_url, plan_path)
     ledger_path = ledger_file()
     try:
         doc, ledger, adds = _intake(args, plan_path, ledger_path, fetch or fetch_open_issues)
@@ -513,7 +526,7 @@ def cmd_drain(args: argparse.Namespace, fetch: Optional[Callable] = None) -> int
             print(line)
         print(f"DRAIN=unknown reason=board-unreadable ({exc})")
         return 1
-    managed, _ = commands._chief_managed_rows()
+    managed, _ = chief_managed.read_marks()
     for line in lane_rows.stale_lines(doc, columns, managed):
         print(line)
     busy = _busy_repos(columns)
@@ -590,11 +603,7 @@ def _switch_off_line(off: str) -> str:
 def live_idle_line(args: argparse.Namespace, plan_path: Path) -> str:
     """Count the idle slots now, dispatching and writing nothing. A row drain has not started yet
     counts as idle (`dispatchable-rows`): the chief ended its turn without draining."""
-    try:
-        reply = launcher._request(args.base_url, "/api/board/chief/settings")
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return "SLOTS_IDLE=unknown reason=settings-unreadable"
-    off = drain_switch(reply)
+    reply, off = switches.read_switch(args.base_url, SWITCH_KEY, "DRAIN")
     if off is not None:
         return _switch_off_line(off)
     try:
@@ -620,12 +629,24 @@ def live_idle_line(args: argparse.Namespace, plan_path: Path) -> str:
     return idle_line(free, reasons, blockers, dispatchable=dispatchable) or "SLOTS_IDLE=0"
 
 
+def _launcher_says_cap_zero(base_url: str) -> bool:
+    """True only on a confirmed saved 0; an unreadable launcher is left to `live_idle_line`."""
+    try:
+        return _cap_is_zero(launcher._request(base_url, "/api/board/chief/settings"))
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return False
+
+
 def cmd_slots_idle(args: argparse.Namespace) -> int:
     """`chief_ops.py slots-idle`: the idle-slot line, from the last drain when it is under two
     minutes old, else counted now; plus `SLOTS_COVERED=<id>` when an open ask answers for it.
     The chief's Stop hook holds the turn end on it."""
     plan_path = Path(args.plan_file) if args.plan_file else chief_plan.plan_file()
-    line = read_last(time.time()) or live_idle_line(args, plan_path)
+    # The cap is read first: a line recorded before a save of 0 must not hold the turn.
+    if _launcher_says_cap_zero(args.base_url):
+        line = "SLOTS_IDLE=0"
+    else:
+        line = read_last(time.time()) or live_idle_line(args, plan_path)
     print(line)
     value = line[len("SLOTS_IDLE="):].split()[0]
     if value not in ("0", "off"):

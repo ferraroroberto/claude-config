@@ -839,6 +839,7 @@ hand-picked per app.
   glyph per verb, so a verb looks the same in every app: Live `i-video`, Wake
   `i-power`, Start and Run `i-play`, Stop `i-square`, Find `i-search`, Open the
   arrow-out `i-external-link`, Launch `i-rocket`, Attach `i-paperclip`, About `i-info`, Dictate `i-mic`,
+  Keys and Keyboard `i-keyboard` (the keyboard-keys button, on a row or not),
   Move the calendar, Complete the check (the done-check lead: the circle until done, then the circle-check) (`COMP-09` reads this map from
   its `verb_glyphs` constant: a control named for one of these verbs and drawn with
   its glyph is a glyph a reader knows; fleet-config#1428, #1431). **Delete and Remove are never a visible verb on
@@ -1144,7 +1145,10 @@ hand-picked per app.
   not red. It is never a sentence above controls that look disabled, and
   never a row of faded buttons with the current one undrawn. Labels are one
   word or one glyph plus an accessible name, every label `fg` on the track
-  (`fg-muted` there falls under 4.5:1). A segment that cannot apply now is
+  (`fg-muted` there falls under 4.5:1). A glyph segment's accessible name is
+  enough: it needs no label beside it, and `COMP-09` reads past it when it
+  sits in a `.segmented`, a radiogroup, a tablist other than the primary one,
+  or a `role="group"` of `aria-pressed` buttons with one pressed. A segment that cannot apply now is
   `disabled` and keeps its `fg` label (never opacity), saying why in its
   title. Adjacent segments reach 44px with real height when they act on the
   world (verbs) or a vertical-only target band (pickers), never overlapping
@@ -1210,7 +1214,9 @@ hand-picked per app.
   itself: a pressed, current, expanded, selected or checked control is not at
   rest. **A glyph alone must be one a reader already knows**: a close ×,
   search, settings gear, plus, chevron, menu, pencil, trash, copy, refresh,
-  play or stop, named for what it does. Any other glyph-only control (an
+  play, stop, or the keyboard of a keyboard-keys button, named for what it
+  does. A named segment of a segmented control is the other exception (see
+  segmented control). Any other glyph-only control (an
   Incognito toggle, a gallery, a reset) needs a visible text label beside it,
   which in practice means the labelled pill, not an icon button (measured as
   `COMP-09` on the accessible name; fleet-config#1366). The vendored header toggles and modal close are icon buttons through

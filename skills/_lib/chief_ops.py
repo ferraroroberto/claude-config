@@ -1,28 +1,13 @@
 """Deterministic operations helper for the fleet chief.
 
-The chief's ~18h sweep (2026-07-25/26) re-hand-wrote the same handful of
-board/session/issue operations in inline shell + inline Python on every
-poll: ~15 board reads (each a freshly typed inline JSON parser), ~12
-dispatches, ~10 session-input sends (each re-declaring the same `ssl` +
-`urllib` boilerplate), ~8 exchange reads, ~6 multi-repo issue-state loops,
-4 session stops. Retyping meant re-breaking: a `curl`-eats-stdin bug, a
-`gh`-emoji `UnicodeEncodeError`, a bare `python` blocked by
-`venv_discipline`, two recursive greps that hit the 120s timeout, and two
-near-misses dispatching into an already-occupied repo.
-
-That last class matters most: chief's safety rails were memory (prose in
-`.claude/skills/chief/SKILL.md`), not mechanism. This module makes the
-mechanical half real: `refuse_dispatch` is a pure, unit-tested function
-that refuses an occupied-repo dispatch, an at/over-cap dispatch, or an
-unconfirmed `yolo` — the CLI's `dispatch` subcommand calls it before ever
-issuing the POST that would launch a session. The same principle backs
-`verify`: during the same sweep a sub-agent overstepped a read-only brief
-and shipped a PR on its own initiative, discovered only because the parent
-worker happened to raise the alarm. `skills/_lib/dirty_tree_check.py`
-already existed for exactly this and was already wired
-into four fan-out skills, but not chief — `verify` closes that gap by
-wrapping it, so chief re-checks a worker's self-reported state instead of
-trusting it.
+The chief's board reads, dispatches, steering, issue lookups and teardown
+checks run through this one CLI rather than inline shell and Python. Its
+safety rails are mechanism, not prose: `refuse_dispatch` is a pure,
+unit-tested function that refuses an occupied-repo dispatch, an at/over-cap
+dispatch or an unconfirmed `yolo` before `dispatch` issues the POST that
+would launch a session, and `verify` wraps
+`skills/_lib/dirty_tree_check.py` so a worker's self-reported state is
+re-checked instead of trusted.
 
 Talks to the app-launcher webapp (port 8445, over HTTPS or plain HTTP,
 whichever that port serves — `chief/launcher_scheme.py`; loopback bypasses all
@@ -154,14 +139,17 @@ Subcommands
   owner-checks [--repo R ...]
       Every open owner-check item fleet-wide, read from the
       `needs-validation` / `needs-owner` labels (`skills/_lib/owner_check/`):
-      one `<kind> <repo>#<N> since=… reason=…` line each, `UNKNOWN=<repo>`
-      for a repo that could not be read (exit 1), then `OWNER_ITEMS=`.
+      one `<kind> <repo>#<N> since=… note=… reason=…` line each, `UNKNOWN=<repo>`
+      for a repo that could not be read (exit 1), then `OWNER_ITEMS=`. Reads
+      only; `owner_check list` is what writes a missing note.
 
   dispatch <repo> <number> [--mode start|yolo] [--model M] [--effort E]
            [--brief-file PATH] [--yolo-confirmed] [--allow-during-fleet-job]
            [--base-url URL]
       Refuses (exit 1, no POST) on an occupied repo, an at/over-cap
-      worker count, `yolo` without `--yolo-confirmed`, a `--brief-file`
+      worker count, a session list the Board could not read
+      (`REFUSED=sessions not read`), `yolo` without
+      `--yolo-confirmed`, a `--brief-file`
       that is missing, unreadable or empty, or an issue labelled
       `needs-owner` (`docs/owner-check.md`; an unreadable issue only prints
       `WARNING=owner-check-unknown`). It also reads `/api/jobs` and
@@ -180,9 +168,8 @@ Subcommands
       Neither refusal counts the *calling* session, identified by the
       launcher's own `APP_LAUNCHER_SESSION_ID` stamp.
       The standing chief runs as an ordinary PTY in `fleet-config`, so
-      counting its card made that one repo — the repo the fleet's hooks,
-      skills and runners live in — permanently undispatchable, and the only
-      way through was to route around the guard entirely. Every *other* live
+      counting its card would make that one repo — the repo the fleet's hooks,
+      skills and runners live in — permanently undispatchable. Every *other* live
       session still occupies its repo: a second worker is refused exactly as
       before.
 
@@ -260,15 +247,18 @@ Subcommands
 
   sweep [--apply] [--root DIR]
       The chief's worktree sweep: one line per
-      `<repo>-wt-<N>` folder with its class and evidence -- `finished`
-      (clean, nothing beyond the default branch or all of it in a merged PR),
+      `<repo>-wt-<N>` folder and per other registered worktree, with its class
+      and evidence -- `finished` (clean, nothing beyond the default branch, a
+      tree identical to one it carries since the lane forked, every patch
+      already in it, or all of it in a merged PR),
       `in-use` (a live session's cwd or a live active-issue marker),
       `has-work` (dirty or unmerged -- the only class the chief asks about),
       `orphan-empty` (empty non-git folder) or `unknown` (not established) --
       then a SUMMARY line and one `SESSION` line per chief-managed
       `idle-finished` session with its issue state (`stoppable` when CLOSED,
       for `stop`). Read-only by default; `--apply` removes `finished` via
-      `worktree_claim.remove_worktree` and `orphan-empty` via `rmdir`, and a
+      `worktree_claim.remove_worktree` (one not named `<repo>-wt-*` is kept)
+      and `orphan-empty` via `rmdir`, and a
       folder that will not go stays and is reported (exit 1). Never kills a
       process. The logic lives in `skills/_lib/chief/chief_sweep.py`.
       Without `--root` it also lists every fleet primary behind
@@ -277,13 +267,15 @@ Subcommands
       visible until it is live. Read-only; landing is
       `skills/_lib/vendored_wave/primaries.py land`.
 
-  plan <show|lane|drop-lane|add|set|move|remove|wait|ask|unwait|clear> ...
+  plan <show|lane|drop-lane|add|set|move|remove|wait|ask|unwait|remind|fire-reminders|clear> ...
       The only writer of `~/.claude/hooks/state/chief-plan.json`, the plan the
       Board's "Chief's plan" card renders. One line per update: `plan add app-launcher#N
       "title"`, `plan set app-launcher#N --status gate`, `plan lane
       app-launcher gate --item "#N"`, `plan wait "text" --ref repo#N`,
       `plan ask "question" --ref repo#N --detail ... --recommend ... --option
-      "Label::desc" --recommended Label`, `plan unwait <id>`.
+      "Label::desc" --recommended Label`, `plan unwait <id>`. `plan remind repo#N
+      --when <ISO time | after-job:ID> --note "..."` stores a follow-up and `plan
+      fire-reminders` (the launcher's call) turns a due one into one mailbox event.
       Validates the whole v1 document and replaces it atomically, or writes
       nothing and exits 2. The logic lives in `skills/_lib/chief_plan.py`, the
       contract in `docs/chief-plan.md`.
@@ -299,8 +291,7 @@ Subcommands
 parser, the precedence rules, the output-age measurement they rest on and the
 verdict/reason rendering are one self-contained subsystem, and they live in
 `skills/_lib/chief/steer_delivery.py`. This module fetches the
-facts and prints the line; that one decides. Its names are re-exported here so
-every existing caller and test keeps reaching them through `chief_ops`.
+facts and prints the line; that one decides.
 
 stdlib only, plus the `gh` CLI for `issues`.
 """

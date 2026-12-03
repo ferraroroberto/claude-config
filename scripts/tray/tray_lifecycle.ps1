@@ -49,12 +49,20 @@
                  the serving process changed (the reported `pid`, else the port
                  owner's pid and creation time) and `git_sha` matches HEAD. A
                  process whose identity cannot be read is "not confirmed"
-                 (non-zero exit), never a pass. It cannot see a restart that
-                 never entered this script:
+                 (non-zero exit), never a pass. The serving process must also
+                 run from this checkout. Before stopping anything, a restart
+                 refuses when another checkout's process listens on an owned
+                 port on a loopback or wildcard address; a listener bound only
+                 to another specific address (Tailscale serving the tailnet) is
+                 ignored. Port listeners are read from netstat, and a listener table
+                 that cannot be read fails the restart or reclaim, never reads as a
+                 free port. It cannot see a restart that never entered this script:
         powershell.exe -NoProfile -NonInteractive -File tray_lifecycle.ps1 `
           launch -AppName "my-app" -ScriptDir "<repo>" -VenvDir "<repo>\.venv" `
           -TrayMatch "launcher\.py\s+tray" -Ports "8445" `
           -TrayLaunch "launcher.py tray" -Restart
+        A restart stops each tray's whole process tree. An app whose tray tree holds
+        servers that must outlive a restart adds -SpareMatch "<regex>".
 #>
 [CmdletBinding()]
 param(
@@ -88,7 +96,11 @@ param(
     [string] $VersionUrl,
 
     # launch: bounded stale-serve detection.
-    [int] $VerifyTimeoutSeconds = 30
+    [int] $VerifyTimeoutSeconds = 30,
+
+    # launch: regex over a command line. A matching process in the tray's tree,
+    # and everything it started, survives the restart. Blank stops the whole tree.
+    [string] $SpareMatch
 )
 
 # Scope every match by the holder's CommandLine containing this repo's .venv path
@@ -182,13 +194,99 @@ function Wait-ProcessGone {
     return -not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
 }
 
+# A loopback or wildcard listener is the one a 127.0.0.1 probe reaches and the one that keeps the
+# webapp from binding. A listener bound to one other specific address (Tailscale serving the same
+# port number on the tailnet addresses) coexists with the webapp, so it never counts as a holder.
+function Test-ProbeAddress {
+    param([string] $Address)
+    return @('0.0.0.0', '::', '127.0.0.1', '::1') -contains $Address
+}
+
+# The listener table comes from netstat, not Get-NetTCPConnection: that lookup goes through WMI,
+# which can answer "no matching objects" for a live listener while other queries run, and that
+# reads as a free port.
+function Get-NetstatLines {
+    $lines = @(& (Join-Path $env:SystemRoot 'System32\netstat.exe') -ano)
+    if ($LASTEXITCODE -ne 0) { throw ("could not read the TCP listener table (netstat exited {0})" -f $LASTEXITCODE) }
+    return $lines
+}
+
+# The listeners on $Port as Address and ProcessId. A listener is a row whose foreign address is
+# the all-zero wildcard, because netstat localises the state word. Windows always has listeners,
+# so a table with none is a failed read, never a free port.
+function Get-PortListeners {
+    param([int] $Port)
+    $rows = 0
+    $found = @()
+    foreach ($line in (Get-NetstatLines)) {
+        $parts = @(-split $line)
+        if ($parts.Count -lt 4 -or $parts[0] -ne 'TCP' -or @('0.0.0.0:0', '[::]:0') -notcontains $parts[2]) { continue }
+        $rows++
+        $colon = $parts[1].LastIndexOf(':')
+        if ([int] $parts[1].Substring($colon + 1) -ne $Port) { continue }
+        $found += [pscustomobject]@{ Address = $parts[1].Substring(0, $colon).Trim('[', ']'); ProcessId = [int] $parts[-1] }
+    }
+    if ($rows -eq 0) { throw "could not read the TCP listener table (netstat listed no listener)" }
+    return $found
+}
+
+function Get-ProbeListenerPids {
+    param([int] $Port)
+    return @(Get-PortListeners $Port |
+        Where-Object { Test-ProbeAddress $_.Address } |
+        Select-Object -ExpandProperty ProcessId -Unique)
+}
+
+# The checkout root a command line was started from: the folder holding its (scripts\)launcher.py,
+# else the one holding its .venv. $null when it names neither (a tool that is not a checkout of any
+# app). A path with a space is not read.
+function Get-CommandLineRoot {
+    param([string] $CommandLine)
+    if (-not $CommandLine) { return $null }
+    $m = [regex]::Match($CommandLine, '([A-Za-z]:[\\/][^"\s]*?)[\\/]+(scripts[\\/]+)?launcher\.py', 'IgnoreCase')
+    if ($m.Success) { return $m.Groups[1].Value }
+    $m = [regex]::Match($CommandLine, '([A-Za-z]:[\\/][^"\s]*?)[\\/]+\.venv[\\/]', 'IgnoreCase')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
+
+# Which checkout a process runs from, judged by its command line like every other match here:
+#   this     it is this repo's process
+#   other    it runs from another checkout (Root names it)
+#   foreign  its command line names no checkout at all
+#   unknown  its command line could not be read
+function Get-ProcessCheckout {
+    param([int] $ProcessId)
+    $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $ProcessId) -ErrorAction SilentlyContinue
+    if (-not $cim -or -not $cim.CommandLine) { return @{ Kind = 'unknown'; Root = $null } }
+    if (Test-OwnsProcess $cim.CommandLine) { return @{ Kind = 'this'; Root = (Get-RepoRoot) } }
+    $root = Get-CommandLineRoot $cim.CommandLine
+    if (-not $root) { return @{ Kind = 'foreign'; Root = $null } }
+    $mine = Get-PathPattern (Get-RepoRoot)
+    if ($mine -and (Test-PathPattern ('"' + $root) ($mine + '[\\/]*$'))) { return @{ Kind = 'this'; Root = $root } }
+    return @{ Kind = 'other'; Root = $root }
+}
+
+# Runs before anything is stopped: with another checkout serving an owned port, this restart could
+# only stop its own tray and then find the other copy still serving, so it refuses and names it.
+function Assert-NoOtherCheckout {
+    foreach ($port in (Get-OwnedPorts)) {
+        foreach ($holderPid in (Get-ProbeListenerPids $port)) {
+            $checkout = Get-ProcessCheckout -ProcessId $holderPid
+            if ($checkout.Kind -eq 'other') {
+                throw ("restart refused: owned port :{0} is held by PID {1} from another checkout {2}, not this checkout {3}. Nothing was stopped; stop that copy first." -f `
+                    $port, $holderPid, $checkout.Root, (Get-RepoRoot))
+            }
+        }
+    }
+}
+
 # Returns how many owned holders were still alive after the stop. A stop that was
 # acknowledged but did not end the process is a failed reclaim, never a quiet success.
 function Invoke-ReclaimPorts {
     $survivors = 0
     foreach ($port in (Get-OwnedPorts)) {
-        $holders = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty OwningProcess -Unique)
+        $holders = @(Get-PortListeners $port | Select-Object -ExpandProperty ProcessId -Unique)
         foreach ($ownerProcessId in $holders) {
             $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $ownerProcessId) -ErrorAction SilentlyContinue
             if (-not $cim) { continue }
@@ -207,10 +305,53 @@ function Invoke-ReclaimPorts {
     return [int] $survivors
 }
 
+# The trays and everything they started, parents first, minus each -SpareMatch
+# process and its own children. A "child" created before its parent is a stranger
+# holding a reused parent PID. `taskkill /T` cannot leave a branch out.
+function Select-TreeProcessIds {
+    param([int[]] $RootIds)
+    $all = @(Get-CimInstance Win32_Process)
+    $queue = New-Object System.Collections.Queue
+    $seen = @{}
+    foreach ($process in $all) {
+        if ($RootIds -contains $process.ProcessId) { $queue.Enqueue($process) }
+    }
+    while ($queue.Count -gt 0) {
+        $process = $queue.Dequeue()
+        $id = [int] $process.ProcessId
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        if ($SpareMatch -and $process.CommandLine -match $SpareMatch) {
+            Write-Host ("Leaving {0} (PID {1}) running" -f $process.Name, $id)
+            continue
+        }
+        $id
+        foreach ($child in $all) {
+            if ($child.ParentProcessId -eq $id -and $child.CreationDate -ge $process.CreationDate) {
+                $queue.Enqueue($child)
+            }
+        }
+    }
+}
+
+# A pattern that does not parse fails each -match without stopping the script, so
+# every process it was meant to keep would be selected. Checked before any stop.
+function Assert-SpareMatchParses {
+    if (-not $SpareMatch) { return }
+    try { [void] [regex]::new($SpareMatch) }
+    catch { throw ("restart refused: -SpareMatch is not a valid regex. Nothing was stopped. {0}" -f $_.Exception.Message) }
+}
+
 function Stop-TrayProcesses {
     param([int[]] $ProcessIds)
-    foreach ($trayProcessId in $ProcessIds) {
-        & taskkill /T /F /PID $trayProcessId > $null 2>&1
+    if (-not $SpareMatch) {
+        foreach ($trayProcessId in $ProcessIds) {
+            & taskkill /T /F /PID $trayProcessId > $null 2>&1
+        }
+        return
+    }
+    foreach ($treeProcessId in @(Select-TreeProcessIds -RootIds $ProcessIds)) {
+        & taskkill /F /PID $treeProcessId > $null 2>&1
     }
 }
 
@@ -242,7 +383,7 @@ function Get-GitHead {
 
 function Resolve-VersionUrls {
     # Returns the ordered candidate URLs to probe. An explicit -VersionUrl is
-    # taken verbatim (the app knows its scheme + path — e.g. a non-standard
+    # taken verbatim (the app knows its scheme + path -- e.g. a non-standard
     # /admin/api/version). With none given, the app didn't declare a scheme, so
     # probe HTTPS *then* HTTP on the first owned port: fleet PWAs serve HTTPS
     # (Service Workers + Web Push are HTTPS-only), so http-first would fail every
@@ -262,7 +403,7 @@ function Resolve-VersionUrls {
 
 function Install-LoopbackCertBypass {
     # A fleet PWA serves HTTPS under a leaf issued for its public name (a
-    # Tailscale .ts.net host, or a self-signed CA), never for 127.0.0.1 — so a
+    # Tailscale .ts.net host, or a self-signed CA), never for 127.0.0.1 -- so a
     # loopback verify probe fails certificate validation on name mismatch. We
     # must skip validation, but ONLY for loopback, and Windows PowerShell 5.1
     # has no -SkipCertificateCheck. A PowerShell *scriptblock* callback throws
@@ -316,20 +457,19 @@ function Get-PortOwnerIdentity {
     # pid. Creation time rides along because a pid alone can be reused. $null
     # when nothing listens or the owner cannot be read.
     param([int] $Port)
-    $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if (-not $listener) { return $null }
-    $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $listener.OwningProcess) -ErrorAction SilentlyContinue
+    $ownerPid = @(Get-ProbeListenerPids $Port) | Select-Object -First 1
+    if ($null -eq $ownerPid) { return $null }
+    $cim = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $ownerPid) -ErrorAction SilentlyContinue
     $started = $null
     if ($cim -and $cim.CreationDate) { $started = [string] $cim.CreationDate.ToUniversalTime().Ticks }
-    return @{ Pid = [int] $listener.OwningProcess; Started = $started }
+    return @{ Pid = [int] $ownerPid; Started = $started }
 }
 
 function Get-ServedState {
     # One look at what answers the version endpoint: the git_sha it serves, the
-    # pid it reports (if any), and the port owner's identity. Answered is false
-    # when no candidate URL answered.
-    $state = @{ Answered = $false; Url = $null; Sha = ''; ReportedPid = $null; OwnerPid = $null; OwnerStarted = $null; AssetHash = $null; Error = $null }
+    # pid it reports (if any), the port owner's identity, and which checkout the
+    # serving process runs from. Answered is false when no candidate URL answered.
+    $state = @{ Answered = $false; Url = $null; Sha = ''; ReportedPid = $null; OwnerPid = $null; OwnerStarted = $null; ServingPid = $null; Checkout = $null; AssetHash = $null; Error = $null }
     foreach ($url in @(Resolve-VersionUrls)) {
         try {
             $response = Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 3
@@ -353,9 +493,30 @@ function Get-ServedState {
             $state.OwnerPid = $owner.Pid
             $state.OwnerStarted = $owner.Started
         }
+        $state.ServingPid = if ($null -ne $state.ReportedPid) { $state.ReportedPid } else { $state.OwnerPid }
+        if ($null -ne $state.ServingPid) {
+            $state.Checkout = Get-ProcessCheckout -ProcessId $state.ServingPid
+        } else {
+            $state.Checkout = @{ Kind = 'unknown'; Root = $null }
+        }
         return $state
     }
     return $state
+}
+
+# A new process serving HEAD is a pass only when it is this checkout's: a second clone at the same
+# commit gives the same answer. A state with no Checkout (the pure-table callers) skips the check;
+# Get-ServedState always sets one.
+function Confirm-ServingCheckout {
+    param($After, [string] $Reason)
+    if ($After.Checkout -and $After.Checkout.Kind -eq 'other') {
+        return @{ Status = 'other-checkout'; Reason = ("{0} is served by PID {1} from another checkout {2}, not this one" -f $After.Url, $After.ServingPid, $After.Checkout.Root) }
+    }
+    if ($After.Checkout -and $After.Checkout.Kind -ne 'this') {
+        $why = if ($After.Checkout.Kind -eq 'foreign') { 'names no checkout' } else { 'could not be read' }
+        return @{ Status = 'not-confirmed'; Reason = ("{0} is served by PID {1}, whose command line {2}, so it is not confirmed as this checkout's process" -f $After.Url, $After.ServingPid, $why) }
+    }
+    return @{ Status = 'confirmed'; Reason = $Reason }
 }
 
 function Get-RestartVerdict {
@@ -366,7 +527,9 @@ function Get-RestartVerdict {
     #   confirmed      new process, serving HEAD
     #   stale          nothing answering, or serving another sha: keep polling
     #   unchanged      the same process is still serving: keep polling
-    #   not-confirmed  the identity (or the baseline) could not be read: never a pass
+    #   other-checkout another checkout's process serves HEAD: keep polling, then fail
+    #   not-confirmed  the identity (or the baseline, or the serving checkout)
+    #                  could not be read: never a pass
     param($Before, $After, [string] $Head)
     if (-not $Before.Known) {
         return @{ Status = 'not-confirmed'; Reason = 'the version endpoint could not be read before the restart, so no baseline process exists to compare' }
@@ -380,19 +543,19 @@ function Get-RestartVerdict {
         return @{ Status = 'stale'; Reason = ("{0} served git_sha '{1}', expected HEAD '{2}'" -f $After.Url, $After.Sha, $Head) }
     }
     if (-not $Before.Answered) {
-        return @{ Status = 'confirmed'; Reason = 'no process was serving before the restart' }
+        return (Confirm-ServingCheckout -After $After -Reason 'no process was serving before the restart')
     }
     if ($null -ne $Before.ReportedPid -and $null -ne $After.ReportedPid) {
         if ($Before.ReportedPid -eq $After.ReportedPid) {
             return @{ Status = 'unchanged'; Reason = ("the same process (pid {0}) is still serving: the restart did not replace it" -f $After.ReportedPid) }
         }
-        return @{ Status = 'confirmed'; Reason = ("pid {0} -> {1}" -f $Before.ReportedPid, $After.ReportedPid) }
+        return (Confirm-ServingCheckout -After $After -Reason ("pid {0} -> {1}" -f $Before.ReportedPid, $After.ReportedPid))
     }
     if ($null -ne $Before.OwnerPid -and $null -ne $After.OwnerPid) {
         if ($Before.OwnerPid -eq $After.OwnerPid -and $Before.OwnerStarted -eq $After.OwnerStarted) {
             return @{ Status = 'unchanged'; Reason = ("the same process (port owner pid {0}) is still serving: the restart did not replace it" -f $After.OwnerPid) }
         }
-        return @{ Status = 'confirmed'; Reason = ("port owner pid {0} -> {1}" -f $Before.OwnerPid, $After.OwnerPid) }
+        return (Confirm-ServingCheckout -After $After -Reason ("port owner pid {0} -> {1}" -f $Before.OwnerPid, $After.OwnerPid))
     }
     return @{ Status = 'not-confirmed'; Reason = 'the serving process has no readable identity (no pid in the version answer, no port owner), so a restart cannot be confirmed' }
 }
@@ -463,6 +626,8 @@ switch ($Action) {
 
         $before = $null
         if ($Restart) {
+            Assert-SpareMatchParses
+            Assert-NoOtherCheckout
             $before = Get-RestartBaseline
             if ($trayPids.Count -gt 0) {
                 Write-Host ("Stopping previous {0} tray (PID: {1})..." -f $AppName, ($trayPids -join " "))
@@ -471,6 +636,8 @@ switch ($Action) {
             if ((Invoke-ReclaimPorts) -gt 0) {
                 throw "restart failed: an old process still holds an owned port"
             }
+            # Reclaimed port holders are confirmed gone, but the old tray's taskkill is not waited
+            # on: margin for it to exit and release what it held before the new tray starts. Not measured.
             Start-Sleep -Seconds 2
         }
 

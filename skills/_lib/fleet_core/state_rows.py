@@ -8,7 +8,8 @@ first:
 
 * a lock directory that serializes a whole read-modify-write cycle
   (`state_lock`), whose stale-reclaim needs a tri-state pid probe (`pid_state`);
-* tolerant reads and atomic writes of the mapping (`read_rows`, `write_rows`);
+* tolerant or checked reads and atomic writes of the mapping (`read_rows`,
+  `read_rows_checked`, `write_rows`);
 * a TTL prune keyed on a row's own timestamp field (`prune_rows`);
 * UTC clock helpers (`utc_now`, `iso_z`) so every row stamps time the same way.
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import shutil
 import sys
@@ -27,10 +29,12 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 from fleet_core import runtime_files
 from fleet_core.hooks_state import atomic_write_text, state_dir
+
+LOGGER = logging.getLogger(__name__)
 
 PRUNE_AFTER = timedelta(hours=24)
 LOCK_TIMEOUT_SECONDS = 5.0
@@ -59,10 +63,10 @@ def pid_state(pid: int) -> Optional[bool]:
 
     A claim's ``dead`` needs positive evidence, so "could
     not open the process" stays ``None`` rather than folding into dead; the
-    state lock reads ``pid_state(pid) is True``, where unknown counts as not
-    alive because the lock's age must also exceed the stale horizon. Access
-    denied means the process exists. A pid reused by an unrelated process
-    reads as alive: the failure to avoid is displacing a live holder.
+    state lock reclaims an unknown holder only once the lock is also past its
+    stale horizon, and logs it (see ``state_lock``). Access denied means the
+    process exists. A pid reused by an unrelated process reads as alive: the
+    failure to avoid is displacing a live holder.
     """
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
@@ -155,6 +159,24 @@ def read_rows(path: Path) -> Dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def read_rows_checked(path: Path) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`(rows, error)` for a caller that must not act on an unread file: a missing file is no rows
+    (nothing written yet), an unreadable one is `None` with the reason, never empty."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"{path.name} unreadable: {exc}"
+    try:
+        rows = json.loads(text)
+    except ValueError as exc:
+        return None, f"{path.name} is not JSON: {exc}"
+    if not isinstance(rows, dict):
+        return None, f"{path.name} is not a mapping"
+    return rows, ""
+
+
 def prune_rows(
     rows: Dict[str, Any],
     *,
@@ -199,12 +221,20 @@ def state_lock(
     ``mkdir`` is atomic on Windows and POSIX.  The holder's pid and a random
     token are recorded inside the lock directory on acquire.  A contender
     only reclaims the directory once it is *both* older than
-    ``stale_after_seconds`` *and* its recorded pid is confirmed dead --  age
+    ``stale_after_seconds`` *and* its holder is not confirmed alive --  age
     alone can't tell a crashed holder from one that is merely slow, and a
-    slow-but-alive holder must never be displaced.  Release verifies the
-    lock directory still carries this call's own token before removing it,
-    so a holder that was reclaimed while it slept past the stale horizon
-    can't turn around and delete the reclaimer's lock out from under it.
+    slow-but-alive holder must never be displaced.  A holder of unknown
+    liveness (the probe cannot tell, or no owner marker is readable) is
+    reclaimed past that horizon too: otherwise a lock wedges for good
+    wherever liveness cannot be read.  That reclaim logs a warning, since it
+    may displace a live holder.  Release verifies the lock directory still
+    carries this call's own token before removing it, so a holder that was
+    reclaimed while it slept past the stale horizon can't turn around and
+    delete the reclaimer's lock out from under it.
+
+    Every try that does not reclaim the lock, including one that ends in an
+    OS error, sleeps and counts against ``timeout_seconds``; the
+    ``TimeoutError`` names what the last try raised.
     """
     runtime_files.make_dirs(path.parent, parents=True, exist_ok=True)
     lock_dir = path.with_name(path.name + ".lock")
@@ -214,22 +244,29 @@ def state_lock(
         try:
             runtime_files.make_dirs(lock_dir)
             break
-        except (FileExistsError, PermissionError):
+        except (FileExistsError, PermissionError) as exc:
             # Windows can surface PermissionError instead of FileExistsError
             # when this mkdir() races another thread's rmdir() on the same
             # path (NTFS reports "access denied" for a directory mid-deletion
             # rather than "already exists") — treat it identically: retry.
+            last_try = f"mkdir {type(exc).__name__}"
             try:
                 age = time.time() - lock_dir.stat().st_mtime
                 owner = read_lock_owner(lock_dir)
-                holder_alive = owner is not None and pid_state(owner.get("pid", -1)) is True
-                if age > stale_after_seconds and not holder_alive:
+                alive = None if owner is None else pid_state(owner.get("pid", -1))
+                if age > stale_after_seconds and alive is not True:
                     shutil.rmtree(lock_dir)
+                    if alive is None:
+                        LOGGER.warning(
+                            "⚠️ state lock reclaimed with holder liveness unknown: path=%s age=%.0fs pid=%s",
+                            lock_dir, age, "none" if owner is None else owner["pid"],
+                        )
                     continue
-            except (FileNotFoundError, PermissionError):
-                continue
+            except (FileNotFoundError, PermissionError) as exc:
+                # Falls through: an error that repeats must reach the deadline.
+                last_try = f"{last_try}, then {type(exc).__name__}"
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for state lock: {lock_dir}")
+                raise TimeoutError(f"timed out waiting for state lock: {lock_dir} (last try: {last_try})")
             time.sleep(0.025)
     try:
         _write_lock_owner(lock_dir, token)
@@ -242,6 +279,6 @@ def state_lock(
             except FileNotFoundError:
                 pass
         # else: someone else reclaimed this lock directory while we held it
-        # past the stale horizon (should not happen given the liveness check
-        # above, but this is the last line of defense) -- removing it here
-        # would delete the reclaimer's live lock, not ours.
+        # past the stale horizon (possible only if the contender could not
+        # confirm us alive) -- removing it here would delete the reclaimer's
+        # live lock, not ours.

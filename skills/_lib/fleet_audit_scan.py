@@ -65,7 +65,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -76,13 +75,11 @@ import audit_issue  # noqa: E402
 import git_run  # noqa: E402
 import index_lock  # noqa: E402
 import untrack_guard  # noqa: E402
-from fleet_core import (
-    fleet_repo_scan,  # noqa: E402
-    runtime_files,  # noqa: E402
-)
+from fleet_core import fleet_repo_scan  # noqa: E402
 from gate_coverage import reader as gate_reader  # noqa: E402
 from gate_coverage import section as gate_section  # noqa: E402
-from no_window import NO_WINDOW  # noqa: E402
+from glossary_check import audit_pass as glossary_pass  # noqa: E402
+from scheduled.sentinel import launch_detached, write_result  # noqa: E402
 from structure_census import near_limit  # noqa: E402
 from structure_debt import baseline as structure_baseline  # noqa: E402
 from structure_debt import section as structure_section  # noqa: E402
@@ -168,23 +165,44 @@ def structure_report(root: str, only: str | None, load_state=_load_digest_state)
     return {**section, "near_lines": near["lines"], "state_lines": section["state_lines"] + near["state_lines"]}
 
 
-def gate_report(root: str, only: str | None, load_state=_load_digest_state) -> dict:
+def gate_report(root: str, only: str | None, load_state=_load_digest_state, reads: dict | None = None) -> dict:
     """The gate-coverage section: enabled ratchets, conventions rules and baselined hits per repo.
 
     Read from each repo's `origin/<default>` like `structure_report`; a repo with no enabled
     ratchet table is `not adopted` and one that cannot be read is `unknown`, never a zero.
+    `reads`, when given, is filled with each repo's read for `glossary_report`.
     """
-    entries = [{"repo": d.name, **gate_reader.read_repo(str(d))}
-               for d in fleet_repo_scan.iter_fleet_repos(root, only)]
+    reads = {} if reads is None else reads
+    reads.update({d.name: gate_reader.read_repo(str(d)) for d in fleet_repo_scan.iter_fleet_repos(root, only)})
+    entries = [{"repo": name, **read} for name, read in reads.items()]
     return gate_section.build(entries, load_state(), time.strftime("%Y-%m-%d"))
 
 
+def glossary_report(root: str, only: str | None, gates: dict, load_state=_load_digest_state,
+                    reads: dict | None = None) -> dict:
+    """The glossary pass's plan: which adopted repos are due to be read.
+
+    A repo the gate could not sync (`skipped`, `stale_lock`, `errors`) is not read from a
+    checkout it did not bring up to date. `reads` is `gate_report`'s per-repo read; with it
+    the fleet is not walked again.
+    """
+    repos = ([Path(root) / name for name in reads] if reads is not None
+             else list(fleet_repo_scan.iter_fleet_repos(root, only)))
+    entries = [{"repo": d.name, "path": str(d), **glossary_pass.read_repo(str(d), (reads or {}).get(d.name))}
+               for d in repos]
+    blocked = {e["repo"]: e["reason"] for bucket in ("skipped", "errors") for e in gates.get(bucket, [])}
+    blocked.update({e["repo"]: "stale index.lock" for e in gates.get("stale_lock", [])})
+    return glossary_pass.plan(entries, load_state(), blocked, time.strftime("%Y-%m-%d"))
+
+
 def scan(root: str, only: str | None = None, dry_run: bool = False) -> dict:
-    """The gate sweep (`_scan_gates`) plus the structure-debt and gate-coverage sections, all in this one process."""
+    """The gate sweep (`_scan_gates`) plus the structure-debt, gate-coverage and glossary-pass sections, in one process."""
     results = _scan_gates(root, only, dry_run)
     state = _load_digest_state()
     results["structure"] = structure_report(root, only, lambda: state)
-    results["gate_coverage"] = gate_report(root, only, lambda: state)
+    reads: dict = {}
+    results["gate_coverage"] = gate_report(root, only, lambda: state, reads)
+    results["glossary"] = glossary_report(root, only, results, lambda: state, reads)
     return results
 
 
@@ -306,22 +324,6 @@ def default_out_path() -> Path:
     return _default_out_dir() / f"fleet-audit-scan-{os.getpid()}-{time.time_ns()}.json"
 
 
-def write_result(out_path: Path, payload: dict) -> None:
-    """Atomically publish `payload` as JSON to `out_path`.
-
-    Same temp-then-rename discipline `worktree_claim.py`'s `_publish_claim`
-    uses for its lock dir: a poller must never be able to observe a partially
-    written file. `Path.replace` (== `os.replace`) is an atomic *overwrite* on
-    Windows too — unlike `Path.rename`, which raises if the destination
-    already exists — so this is safe even against a stale sentinel left by a
-    prior crashed run at the same path.
-    """
-    runtime_files.make_dirs(out_path.parent, parents=True, exist_ok=True)
-    tmp = out_path.with_name(f"{out_path.name}.tmp-{os.getpid()}-{time.time_ns()}")
-    runtime_files.save_text(tmp, json.dumps(payload), encoding="utf-8")
-    tmp.replace(out_path)
-
-
 def run_and_publish(root: str, only: str | None, dry_run: bool, out_path: Path) -> dict:
     """Run the sweep and always leave a sentinel at `out_path` — success or
     error — so a poller waiting on that path never waits past a scan that
@@ -338,26 +340,6 @@ def run_and_publish(root: str, only: str | None, dry_run: bool, out_path: Path) 
     print(json.dumps(results))
     write_result(out_path, results)
     return results
-
-
-def launch_detached(child_argv: list[str], log_path: Path) -> int:
-    """Spawn this module (re-invoked without `--detach`) as an independent,
-    console-less process that outlives this call — the same
-    `CREATE_NEW_PROCESS_GROUP | NO_WINDOW` pattern already used to survive a
-    hook's own exit (`hooks/restart_and_verify_webapp.py`'s `_start_tray`).
-    Does not wait for the child; returns its pid.
-    """
-    runtime_files.make_dirs(log_path.parent, parents=True, exist_ok=True)
-    with runtime_files.open_for_write(log_path, "wb") as log_file:
-        proc = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), *child_argv],
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | NO_WINDOW,
-            close_fds=True,
-        )
-    return proc.pid
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -386,7 +368,7 @@ def main(argv: list[str] | None = None) -> None:
             child_argv += ["--only", args.only]
         if args.dry_run:
             child_argv.append("--dry-run")
-        pid = launch_detached(child_argv, log_path)
+        pid = launch_detached(Path(__file__).resolve(), child_argv, log_path)
         print(f"LAUNCHED pid={pid} out={out_path} log={log_path}")
         return
 
