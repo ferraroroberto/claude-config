@@ -5,7 +5,8 @@ A lane is a top-level session nothing wakes: when it starts a gate with
 ends its turn "waiting for it", the work finishes and nobody reads the result.
 `chief_waiter_stop` calls :func:`stop_refusal` for every non-chief session; it
 acts only for a launcher session listed in `chief-managed.json` and holds the
-turn end once with the instruction to block on that task's output.
+turn end once with the instruction to wait for that task. The text names no
+tool: the Stop payload does not say which ones the session has.
 
 The signal is the session's own transcript (`transcript_path` in the Stop
 payload). Every background launch writes a tool result that names its task id
@@ -181,7 +182,10 @@ def stop_refusal(payload: Dict[str, Any], now: Optional[float] = None) -> Option
     logger.info("lane_background: holding lane turn end -- %d background task(s) running", len(live))
     return (
         f"Your own background work is still running ({named}{more}), and nothing wakes this session once the "
-        "turn ends. Block on it now: call TaskOutput with block=true (or BashOutput) until it finishes, then "
-        "carry on from its result. If it is a server you mean to leave running, or no longer needed, stop it "
-        "with TaskStop or say so and end the turn again."
+        "turn ends. Wait for it now, inside this turn, with whatever wait or monitor tool this session has, and "
+        "do not work around a sleep the session refuses. For a command or watch, wait on its output (an "
+        "until-loop, a monitor) until it shows that it finished. For an agent, the completion notification "
+        "arrives between your tool calls: keep the turn going with work that does not need its result until it "
+        "does. Then carry on from the result. If it is a server you mean to leave running, or work no longer "
+        "needed, stop it, or say so and end the turn again."
     )
