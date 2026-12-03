@@ -222,7 +222,7 @@ every poll:
 - `chief_ops.py sessions` — repo occupancy: which repos already have a live
   session, and its status/age, excluding your own card (named on the last
   line). This is the question to ask before any dispatch — `dispatch` below
-  also checks it, but read it yourself when deciding what to say to the user.
+  also checks it, but read it yourself when deciding what to say to the user. `OCCUPANCY=unknown`: the list was not read, never free.
 - `chief_ops.py exchange <sid> [--tail N]` — last assistant text for a live
   session (default tail 2000 chars).
 - `chief_ops.py issues <repo>#<n> [<repo>#<n> ...]` — one state-table row per ref via `gh issue view`; use this instead of hand-rolling a multi-repo loop. For an open-ended search across all repos use `E:/automation/fleet-config/.venv/Scripts/python.exe skills/_lib/gh_issue_fetch.py fetch [--label <label>]` (direct Issues API, one call per repo) — **not** `gh search issues --owner ferraroroberto --state open ...`: the Search API is eventually consistent, reported issues open five-plus weeks after they closed, and inflated the backlog numbers a chief run gave Roberto (fleet-config#623). Dormant repos (`docs/fleet-scope.md`) are left out and named on the `SKIPPED_DORMANT=` stderr line; say so when a backlog number leaves them out, and add `--include-dormant` to count them.
@@ -242,7 +242,7 @@ just the launcher call):
 - Start an issue: `chief_ops.py dispatch <repo> <number> [--mode
   start|yolo] [--model sonnet|opus|fable|luna|grok] [--effort E] [--brief-file <path>] [--owner-asked]` —
   **refuses** (prints `REFUSED=...`, no session spawned) if the session list
-  is unread (`sessions not read`: retry, never a free slot), if that repo
+  is unread (`sessions not read`) or a stale copy (`sessions stale`): retry, never a free slot; if that repo
   already has a live session, if the worker cap is at/over, if `--mode yolo`
   is given without `--yolo-confirmed`, or if the brief file is missing or
   empty. Pass `--yolo-confirmed` only when the user's message contained the

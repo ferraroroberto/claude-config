@@ -16,6 +16,7 @@ from chief.steer_delivery import DEFAULT_VERIFY_POLL_INTERVAL
 from . import (
     commands,
     compact,
+    dispatch,
     doctor,
     drain,
     heal,
@@ -87,7 +88,7 @@ def _add_read_commands(sub: argparse._SubParsersAction) -> None:
     d.add_argument("--allow-during-fleet-job", action="store_true",
                    help="dispatch a fleet-wide brief while a fleet-wide job runs (#1078)")
     d.add_argument("--base-url", default=launcher.DEFAULT_BASE_URL)
-    d.set_defaults(func=commands.cmd_dispatch)
+    d.set_defaults(func=dispatch.cmd_dispatch)
 
     fj = sub.add_parser("fleet-jobs", help="count running fleet-wide jobs (the Stop hook's read)")
     fj.add_argument("--base-url", default=launcher.DEFAULT_BASE_URL)
