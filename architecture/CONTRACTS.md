@@ -29,7 +29,7 @@ What each fleet repo declares it exposes, owns and depends on. A repo with no de
 | app-launcher | launcher webapp, agent sessions, job scheduling, Board | LLM routing, agent config and skills, app code it launches |
 | local-llm-hub | LLM routing, model backends and ports, audio proxy, hub telemetry | whisper engine, job scheduling, agent config |
 | app-launcher-lite | launcher webapp, Copilot sessions, job scheduling, Board, Copilot hooks, chief and lane skills | app code it launches, the forge |
-| life-os | personal productivity skills, document archive engine, Outlook email tooling | task list, session hosting, LLM routing, hooks |
+| life-os | personal productivity skills, document archive engine, Outlook email tooling, Google Calendar helper | task list, session hosting, LLM routing, hooks |
 
 ## Dependencies
 
