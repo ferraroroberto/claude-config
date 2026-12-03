@@ -86,7 +86,7 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
 `MANIFEST=absent` → **silent no-op**, skip straight to step 3.
 `MANIFEST=<path>` with an empty `STALE` → also a no-op (say so in the finish
 summary: `docs-shots: no visual-docs feature touched by this diff`). A
-non-empty `STALE` → read [`visual-docs.md`](E:/automation/fleet-config/skills/issue-finish/visual-docs.md)
+non-empty `STALE` → read [`visual-docs.md`](visual-docs.md)
 and run its refresh flow inside this run.
 
 ### 3. Verification gate
@@ -275,6 +275,18 @@ Decision below is driven by the project's `## CI expectations` block
   needed — but **if a repo later marks the `e2e` check *required*** in branch
   protection, the skip-rule must **fall back to watching** (`--admin` is out of
   scope). This skips only the *remote CI wait*; never the step-3 gate.
+- **Mac pre-merge check, every run, last thing before the merge** (after the push
+  and any default-branch sync):
+  `E:/automation/fleet-config/.venv/Scripts/python.exe $HOME/.claude/skills/_lib/mac_premerge/check.py .`
+  It decides from `.fleet.toml` `[ci.nightly]` and the `/e2e` routing whether the
+  Mac applies, and can take about 30 minutes: where the shell tool's limit is
+  shorter, start it in the background and wait for it inside this turn. Act on
+  its last line:
+  - `MAC_PREMERGE=pass` → merge; report a `flaky=N`.
+  - `MAC_PREMERGE=fail` (exit 1) → **stop**, like a red gate. Fix, push, run it again.
+  - `MAC_PREMERGE=unknown` (exit 3) → merge; carry the line into step 7. Never a pass.
+  - `MAC_PREMERGE=not-applicable` → nothing was checked; report the line.
+  A PR body or comment carries that line only, never the Mac's log or address.
 - **Merge, then land + clean up, by checkout mode** (from pre-flight). Read the
   one file for your mode and follow it to its end before the bullets below:
   - **Primary checkout** → [`land-primary.md`](E:/automation/fleet-config/skills/issue-finish/land-primary.md)
@@ -363,7 +375,7 @@ After step 6, **read [`deploy-coverage.md`](E:/automation/fleet-config/skills/is
 ### 7. Report
 
 Summarize: issue closed, PR merged, branch deleted, docs updated (or why not),
-the step-5 `BEHIND=` line (`BEHIND=0` or `BEHIND=<n> merged`), gate result
+the step-5 `BEHIND=` line (`BEHIND=0` or `BEHIND=<n> merged`), the step-5 `MAC_PREMERGE=` line verbatim, gate result
 with its evidence state at merge time (`gate: FRESH` / re-run /
 `STALE → CI watched`), step 3's `**Mac nightly:**` line on its own line when there is one, the step-1 `ACCEPTANCE=` state with each unverifiable criterion
 listed individually (verifier named), the UX-conformance gate decision (ran / skipped / `ux-full`, plus
