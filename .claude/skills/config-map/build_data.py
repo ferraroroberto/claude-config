@@ -21,7 +21,7 @@ hand-maintained residual:
     ``block(`` / ``exit(2)`` call) + wiring from ``settings.template.json`` /
     ``codex-hooks.json``;
   - repo-specific skills → a git sweep of each fleet repo's committed
-    ``.claude/skills`` (``git ls-tree``), exactly how ``/system-map`` reads
+    ``.claude/skills`` (``fleet_core.committed_tree``), exactly how ``/system-map`` reads
     per-repo ``.fleet.toml`` from the committed default branch;
   - convention coverage → committed ``CLAUDE.md`` / ``.fleet.toml`` per repo.
 
@@ -46,13 +46,11 @@ import argparse
 import html
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "skills" / "_lib"))
-import git_run  # noqa: E402
-from fleet_core import fleet_repo_scan  # noqa: E402
+from fleet_core import committed_tree, fleet_repo_scan  # noqa: E402
 from fleet_core.check_or_write import check_or_write  # noqa: E402
 from fleet_core.frontmatter import frontmatter_field  # noqa: E402
 
@@ -157,36 +155,9 @@ def fleet_repos(projects_toml: Path = PROJECTS_TOML) -> dict[str, Path]:
     return fleet_repo_scan.fleet_repos(projects_toml)
 
 
-def _git(repo_dir: Path, *args: str) -> subprocess.CompletedProcess:
-    """Bytes-mode `git -C <repo_dir> <args>`.
-
-    Via `git_run.run_git_bytes` rather than a hand-rolled
-    spawn: callers below decode with their own `errors="replace"`, but the
-    wrapper is where `git_env()`'s `GIT_OPTIONAL_LOCKS=0` and `NO_WINDOW` live.
-    """
-    return git_run.run_git_bytes(["-C", str(repo_dir), *args])
-
-
-def _default_ref(repo_dir: Path) -> str | None:
-    """The committed default branch ref to read a repo's state from."""
-    return fleet_repo_scan.default_ref(repo_dir)
-
-
-def _committed_skills(repo_dir: Path, ref: str) -> list[str]:
+def _committed_skills(reader: committed_tree.CommittedReader, commit: str) -> list[str]:
     """The repo's committed ``.claude/skills`` child names (skills), sorted."""
-    shown = _git(repo_dir, "ls-tree", "--name-only", f"{ref}:.claude/skills")
-    if shown.returncode != 0:
-        return []
-    names = [
-        Path(line.strip()).name
-        for line in shown.stdout.decode("utf-8", "replace").splitlines()
-        if line.strip()
-    ]
-    return sorted(names)
-
-
-def _committed_has(repo_dir: Path, ref: str, path: str) -> bool:
-    return _git(repo_dir, "cat-file", "-e", f"{ref}:{path}").returncode == 0
+    return sorted(name for _, name, _ in reader.entries(commit, ".claude/skills") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -294,15 +265,16 @@ def repo_skills(repos: dict[str, Path]) -> list[dict]:
     """Repo-specific skills across the fleet (committed ``.claude/skills``),
     excluding fleet-config itself (its skills are the fleet-orchestration set)."""
     out = []
-    for name, repo_dir in sorted(repos.items()):
-        if name == "fleet-config":
-            continue
-        ref = _default_ref(repo_dir)
-        if ref is None:
-            continue
-        items = _committed_skills(repo_dir, ref)
-        if items:
-            out.append({"repo": name, "items": items})
+    with committed_tree.CommittedReader(repos.values()) as reader:
+        for name, repo_dir in sorted(repos.items()):
+            if name == "fleet-config":
+                continue
+            commit = reader.commit(repo_dir)
+            if commit is None:
+                continue
+            items = _committed_skills(reader, commit)
+            if items:
+                out.append({"repo": name, "items": items})
     return out
 
 
@@ -409,12 +381,13 @@ def coverage(repos: dict[str, Path]) -> dict:
     total = len(repos)
     claude_md = 0
     fleet_toml = 0
-    for repo_dir in repos.values():
-        ref = _default_ref(repo_dir)
-        if ref is None:
-            continue
-        claude_md += _committed_has(repo_dir, ref, "CLAUDE.md")
-        fleet_toml += _committed_has(repo_dir, ref, ".fleet.toml")
+    with committed_tree.CommittedReader(repos.values()) as reader:
+        for repo_dir in repos.values():
+            commit = reader.commit(repo_dir)
+            if commit is None:
+                continue
+            claude_md += reader.exists(commit, "CLAUDE.md")
+            fleet_toml += reader.exists(commit, ".fleet.toml")
     return {
         "total": total,
         "claude_md": f"{claude_md}/{total}",

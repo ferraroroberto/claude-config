@@ -139,31 +139,36 @@ def run_gh(
 
 def run_git_bytes(
     args: Sequence[str], *, check: bool = False, timeout: Optional[float] = None,
-    input: Optional[bytes] = None, extra_env: Optional[Mapping[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     """`run_git` for the callers that need **raw bytes**, not decoded text.
 
     Same spawn, same `creationflags=NO_WINDOW` and `env=git_env()` — only the
     decoding differs. Exists because `git show <ref>:<path>` and
     `git ls-tree` are read for byte-exact hashing (`vendored_drift`) or for
-    content that must round-trip untouched (`system-map`/`config-map`
-    `build_data`), and `run_git`'s `errors="replace"` would silently rewrite a
-    byte before it was hashed. Those call sites used to hand-roll their own
-    `subprocess.run(["git", …])` to get bytes, which also opted them out of
-    `git_env()` — the wrapper is the *only* thing that had to be given up, so
-    now it isn't.
-
-    `input` feeds a command that reads its requests from stdin (`cat-file
-    --batch-command`); without it stdin is closed, as everywhere else.
-    `extra_env` layers variables as `run_git` does.
+    content that must round-trip untouched, and `run_git`'s `errors="replace"`
+    would silently rewrite a byte before it was hashed. Those call sites used to
+    hand-roll their own `subprocess.run(["git", …])` to get bytes, which also
+    opted them out of `git_env()` — the wrapper is the *only* thing that had to
+    be given up, so now it isn't.
     """
-    base = {**os.environ, **extra_env} if extra_env else None
-    kwargs: dict = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run(
         ["git", *args], capture_output=True, check=check, timeout=timeout,
-        creationflags=NO_WINDOW, env=git_env(base), **kwargs,
+        creationflags=NO_WINDOW, env=git_env(), stdin=subprocess.DEVNULL,
     )
 
+
+def popen_git(args: Sequence[str], *, extra_env: Optional[Mapping[str, str]] = None) -> subprocess.Popen:
+    """A long-lived `git <args>` answering requests on stdin with bytes on stdout.
+
+    For a batch command held open across questions (`cat-file --batch-command`),
+    so many reads cost one process. The caller closes it and bounds its life.
+    stderr is dropped: an undrained pipe would block git.
+    """
+    base = {**os.environ, **extra_env} if extra_env else None
+    return subprocess.Popen(
+        ["git", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        creationflags=NO_WINDOW, env=git_env(base),
+    )
 
 
 class Unreadable(Exception):

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,9 +32,8 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fleet_status  # noqa: E402
-import git_run  # noqa: E402
 
-from fleet_core import fleet_repo_scan  # noqa: E402
+from fleet_core import committed_tree, fleet_repo_scan  # noqa: E402
 
 GATED = "gated"
 UNGATED = "ungated"
@@ -52,9 +52,9 @@ UNKNOWN = "unknown"
 GATE_SCRIPTS = ("scripts/verify-before-ship.ps1", "scripts/verify.js")
 PACKAGE_JSON = "package.json"
 RATCHET_NAMES = ("static_ratchet", "docs_ratchet", "structure_ratchet")
-TEST_PATHSPEC = "tests/*.py"  # git pathspec `*` crosses `/`, so nested tests match
+TEST_ROOT = "tests"  # searched at any depth, `.py` files only
 
-_RATCHET_RE = "|".join(RATCHET_NAMES)
+_RATCHET_RE = re.compile("|".join(RATCHET_NAMES).encode("ascii"))
 
 
 @dataclass(frozen=True)
@@ -75,47 +75,58 @@ def _unknown(reason: str) -> GateVerdict:
     return GateVerdict(UNKNOWN, reason)
 
 
-def gate_verdict(repo_dir: Path, table: Optional[dict] = None) -> GateVerdict:
-    """The verdict for one checkout. `table` is the repo's `projects.toml` table."""
+def gate_verdict(
+    repo_dir: Path, table: Optional[dict] = None,
+    reader: Optional[committed_tree.CommittedReader] = None,
+) -> GateVerdict:
+    """The verdict for one checkout. `table` is the repo's `projects.toml` table.
+
+    A sweep passes its shared `reader`; a lone call opens its own.
+    """
     repo_dir = Path(repo_dir)
+    if reader is None:
+        with committed_tree.CommittedReader([repo_dir]) as own:
+            return gate_verdict(repo_dir, table, own)
     if not (repo_dir / ".git").exists():
         return _unknown(f"no checkout at {repo_dir.name}")
-    ref = fleet_repo_scan.default_ref(repo_dir)
-    if ref is None:
+    commit = committed_tree.default_commit(repo_dir)
+    if commit is None:
         return _unknown("no default-branch ref")
-    listing = git_run.run_git(["-C", str(repo_dir), "ls-tree", "-r", "--name-only", ref])
-    if listing.returncode != 0:
-        return _unknown(f"cannot read {ref}")
-    tracked = set(listing.stdout.splitlines())
+    try:
+        return _committed_verdict(reader, commit, table)
+    except committed_tree.ReadError as exc:
+        return _unknown(f"cannot read the default branch: {exc}")
+
+
+def _committed_verdict(
+    reader: committed_tree.CommittedReader, commit: str, table: Optional[dict],
+) -> GateVerdict:
+    if not reader.has_commit(commit):
+        return _unknown("cannot read the default branch")
 
     gate_cmd = (table or {}).get("gate_cmd")
     if isinstance(gate_cmd, str) and gate_cmd.strip():
         return GateVerdict(GATED, "projects.toml gate_cmd")
     for script in GATE_SCRIPTS:
-        if script in tracked:
+        if reader.exists(commit, script):
             return GateVerdict(GATED, script)
 
     package_unreadable = False
-    if PACKAGE_JSON in tracked:
-        shown = git_run.run_git_bytes(["-C", str(repo_dir), "show", f"{ref}:{PACKAGE_JSON}"])
+    if reader.exists(commit, PACKAGE_JSON):
+        shown = reader.read(commit, PACKAGE_JSON)
         try:
-            if shown.returncode != 0:
-                raise ValueError("git show failed")
-            scripts = json.loads(shown.stdout.decode("utf-8")).get("scripts", {})
+            if shown is None:
+                raise ValueError("not a file")
+            scripts = json.loads(shown.decode("utf-8")).get("scripts", {})
             verify = scripts.get("verify") if isinstance(scripts, dict) else None
             if isinstance(verify, str) and verify.strip():
                 return GateVerdict(GATED, f"{PACKAGE_JSON} scripts.verify")
         except (ValueError, AttributeError):
             package_unreadable = True
 
-    found = git_run.run_git(
-        ["-C", str(repo_dir), "grep", "-l", "-E", _RATCHET_RE, ref, "--", TEST_PATHSPEC]
-    )
-    if found.returncode == 0 and found.stdout.strip():
-        path = found.stdout.splitlines()[0].split(":", 1)[1]
-        return GateVerdict(GATED, f"ratchet called from {path}")
-    if found.returncode > 1:
-        return _unknown(f"cannot search {ref}")
+    for path, object_id in reader.walk(commit, TEST_ROOT):
+        if path.endswith(".py") and _RATCHET_RE.search(reader.blob(object_id)):
+            return GateVerdict(GATED, f"ratchet called from {path}")
 
     if package_unreadable:
         return _unknown(f"{PACKAGE_JSON} does not parse")
@@ -126,18 +137,20 @@ def survey(root: Path, projects_toml: Optional[Path] = None) -> Survey:
     """Every declared repo's verdict. Dormant repos are listed, not inspected."""
     tables = fleet_repo_scan.fleet_repo_tables(projects_toml)
     result = Survey()
-    for row in fleet_status.list_status(projects_toml):
-        name = row["name"]
-        if row["status"] == fleet_status.DORMANT:
-            result.dormant.append(name)
-            continue
-        verdict = gate_verdict(Path(root) / name, tables[name])
-        if verdict.state == GATED:
-            result.gated[name] = verdict.evidence
-        elif verdict.state == UNGATED:
-            result.ungated.append(name)
-        else:
-            result.unknown[name] = verdict.evidence
+    rows = fleet_status.list_status(projects_toml)
+    with committed_tree.CommittedReader([Path(root) / row["name"] for row in rows]) as reader:
+        for row in rows:
+            name = row["name"]
+            if row["status"] == fleet_status.DORMANT:
+                result.dormant.append(name)
+                continue
+            verdict = gate_verdict(Path(root) / name, tables[name], reader)
+            if verdict.state == GATED:
+                result.gated[name] = verdict.evidence
+            elif verdict.state == UNGATED:
+                result.ungated.append(name)
+            else:
+                result.unknown[name] = verdict.evidence
     return result
 
 

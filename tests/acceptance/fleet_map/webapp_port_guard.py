@@ -8,147 +8,67 @@ the checkout beside this one; a declaration that cannot be read is its own
 state, never a pass.
 
 The sweep starts one git process however many repos the registry declares
-(fleet-config#2371): the spawn budget holds a unit to the count it had on the
-day it was recorded, so a cost that grew with each new repo would fail the
-gate the moment the fleet grew. Default branches are resolved from the ref
-files, and one `cat-file` process reads every blob, borrowing each sibling's
-object store through `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+(fleet-config#2371), through `fleet_core.committed_tree`: the spawn budget holds
+a unit to the count it had on the day it was recorded, so a cost that grew with
+each new repo would fail the gate the moment the fleet grew.
 """
 
 from __future__ import annotations
 
-import os
-import re
-import subprocess
 import sys
 import tempfile
 import tomllib
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
-from unittest import mock
+from typing import Dict, List, Optional, Tuple
 
-from acceptance.shared import REPO, _Checker
+from acceptance.shared import REPO, _Checker, make_checkout, spawns_during
 from acceptance.system_map_coverage import _repo_tables
 
 sys.path.insert(0, str(REPO / "skills" / "_lib"))
 
 import git_run  # noqa: E402
+from fleet_core import committed_tree  # noqa: E402
 
 OWN_REPO = "fleet-config"
 DECLARATION = ".fleet.toml"
-# `origin/HEAD` first, then the names `git_run.resolve_default_branch_ref` falls back through.
-DEFAULT_REF_FALLBACKS = (
-    "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master",
-)
-OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-# Hang guard for the one cat-file process, not a speed assertion.
-CAT_FILE_TIMEOUT_S = 120
 
 
 class Unreadable(Exception):
     """Whether a repo declares a port could not be established."""
 
 
-def _ref_commit(git_dir: Path, ref: str) -> Optional[str]:
-    """The commit a ref names, from its loose file or `packed-refs`; None when neither holds it."""
-    try:
-        loose = (git_dir / ref).read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
-        loose = ""
-    if OBJECT_ID.fullmatch(loose):
-        return loose
-    try:
-        packed = (git_dir / "packed-refs").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return None
-    for line in packed.splitlines():
-        object_id, _, name = line.partition(" ")
-        if name == ref and OBJECT_ID.fullmatch(object_id):
-            return object_id
-    return None
-
-
-def _default_commit(repo_dir: Path) -> str:
-    """The commit at the tip of a checkout's default branch, read from its ref files."""
-    git_dir = repo_dir / ".git"
-    if not git_dir.exists():
+def _committed_declaration(reader: committed_tree.CommittedReader, repo: Path) -> Optional[str]:
+    """The checkout's default-branch `.fleet.toml` text, or None when it has no such file."""
+    if not (repo / ".git").exists():
         raise Unreadable("no checkout beside this one")
-    if not git_dir.is_dir():
-        raise Unreadable("a linked worktree has no object store of its own")
-    try:
-        symref = (git_dir / "refs" / "remotes" / "origin" / "HEAD").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        symref = ""
-    if symref.startswith("ref: "):
-        commit = _ref_commit(git_dir, symref[len("ref: "):].strip())
-    else:
-        commit = next((c for c in (_ref_commit(git_dir, ref) for ref in DEFAULT_REF_FALLBACKS) if c), None)
+    commit = committed_tree.default_commit(repo)
     if commit is None:
         raise Unreadable("no default branch to read")
-    return commit
-
-
-def _cat_file_answers(requests: List[Tuple[str, Path]]) -> bytes:
-    """One `cat-file --batch-command` run answering, per `(commit, checkout)`, an `info` then a `contents`."""
-    commands = "".join(f"info {commit}^{{commit}}\ncontents {commit}:{DECLARATION}\n" for commit, _ in requests)
-    stores = os.pathsep.join(str(repo / ".git" / "objects") for _, repo in requests)
-    done = git_run.run_git_bytes(
-        ["-C", str(REPO), "cat-file", "--batch-command"], timeout=CAT_FILE_TIMEOUT_S,
-        input=commands.encode("ascii"), extra_env={"GIT_ALTERNATE_OBJECT_DIRECTORIES": stores},
-    )
-    if done.returncode != 0:
-        raise Unreadable(f"git cat-file exited {done.returncode}")
-    return done.stdout
-
-
-def _take_line(answers: bytes, at: int) -> Tuple[bytes, int]:
-    end = answers.index(b"\n", at)
-    return answers[at:end], end + 1
+    if not reader.has_commit(commit):
+        raise Unreadable("the default branch commit is not in its object store")
+    if not reader.exists(commit, DECLARATION):
+        return None
+    body = reader.read(commit, DECLARATION)
+    if body is None:
+        raise Unreadable(f"{DECLARATION} is not a file")
+    return body.decode("utf-8")
 
 
 def committed_declarations(checkouts: Dict[str, Path]) -> Tuple[Dict[str, Optional[str]], Dict[str, str]]:
     """`(texts, unknown)` for sibling checkouts: each one's default-branch `.fleet.toml` text.
 
     A repo with no such file maps to None in `texts`; one whose declaration could
-    not be read is in `unknown` with the reason. Every repo costs the same one
-    shared git process, so adding a repo adds no spawn.
+    not be read is in `unknown` with the reason. All of them share one reader, so
+    adding a repo adds no spawn.
     """
     texts: Dict[str, Optional[str]] = {}
     unknown: Dict[str, str] = {}
-    asked: List[Tuple[str, str, Path]] = []
-    for name, repo in checkouts.items():
-        try:
-            asked.append((name, _default_commit(repo), repo))
-        except Unreadable as exc:
-            unknown[name] = str(exc)
-    if not asked:
-        return texts, unknown
-    try:
-        answers = _cat_file_answers([(commit, repo) for _, commit, repo in asked])
-    except (Unreadable, subprocess.SubprocessError, OSError) as exc:
-        unknown.update({name: str(exc) or type(exc).__name__ for name, _, _ in asked})
-        return texts, unknown
-    at = 0
-    for name, _, _ in asked:
-        try:
-            info, at = _take_line(answers, at)
-            head, at = _take_line(answers, at)
-            if info.endswith(b" missing"):
-                unknown[name] = "the default branch commit is not in its object store"
-            elif head.endswith(b" missing"):
-                texts[name] = None
-            else:
-                _, kind, size = head.split()
-                body, at = answers[at:at + int(size)], at + int(size) + 1
-                if kind != b"blob":
-                    raise ValueError(f"{DECLARATION} is a {kind.decode('ascii')}")
-                texts[name] = body.decode("utf-8")
-        except (ValueError, UnicodeDecodeError) as exc:
-            unknown[name] = f"git cat-file answered something unreadable: {exc}"
-            break
-    for name, _, _ in asked:
-        if name not in texts and name not in unknown:
-            unknown[name] = "git cat-file gave no answer"
+    with committed_tree.CommittedReader(checkouts.values()) as reader:
+        for name, repo in checkouts.items():
+            try:
+                texts[name] = _committed_declaration(reader, repo)
+            except (Unreadable, committed_tree.ReadError, UnicodeDecodeError) as exc:
+                unknown[name] = str(exc)
     return texts, unknown
 
 
@@ -211,32 +131,8 @@ def port_findings(registry: dict, root: Path) -> Tuple[List[str], Dict[str, str]
 
 
 def _make_checkout(root: Path, name: str, declaration: Optional[str]) -> None:
-    """A throwaway checkout whose one commit (on `main`) holds `declaration` as `.fleet.toml`."""
-    repo = root / name
-    repo.mkdir()
-    git_run.run_git(["-C", str(repo), "init", "-q", "-b", "main"])
-    if declaration is not None:
-        (repo / ".fleet.toml").write_text(declaration, encoding="utf-8")
-        git_run.run_git(["-C", str(repo), "add", ".fleet.toml"])
-    # An empty hooks path: a machine-wide commit hook would refuse the fixture author.
-    git_run.run_git(["-C", str(repo), "-c", f"core.hooksPath={root / 'no-hooks'}", "-c", "user.name=gate",
-                     "-c", "user.email=gate@example.invalid", "-c", "commit.gpgsign=false",
-                     "commit", "-q", "--allow-empty", "-m", "fixture"])
-
-
-def _spawns_during(call: Callable[[], object]) -> int:
-    """How many processes `call()` starts."""
-    started: List[int] = []
-    real = subprocess.Popen
-
-    class Counting(real):  # type: ignore[valid-type, misc]
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            started.append(1)
-            super().__init__(*args, **kwargs)
-
-    with mock.patch.object(subprocess, "Popen", Counting):
-        call()
-    return len(started)
+    """A fixture checkout holding `declaration` as its committed `.fleet.toml`, or nothing."""
+    make_checkout(root, name, {} if declaration is None else {DECLARATION: declaration})
 
 
 def _fixture_cases(check: _Checker) -> None:
@@ -293,7 +189,7 @@ def _spawn_cases(check: _Checker) -> None:
         sweeps: Dict[int, Tuple[int, tuple]] = {}
         for size, table in ((2, few), (6, registry)):
             found: List[tuple] = []
-            spawned = _spawns_during(lambda: found.append(port_findings(table, root)))
+            spawned = spawns_during(lambda: found.append(port_findings(table, root)))
             sweeps[size] = (spawned, found[0])
         check("webapp_port: a sweep of six repos starts no more processes than a sweep of two "
               f"(two: {sweeps[2][0]}, six: {sweeps[6][0]})", sweeps[6][0] == sweeps[2][0])

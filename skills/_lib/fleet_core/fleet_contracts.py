@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import git_run  # noqa: E402
@@ -152,14 +152,10 @@ class MissingInterfaceDoc(ValueError):
     """An interface whose `doc` path is not in the repo."""
 
 
-def check_docs(repo_name: str, repo_dir: Path, ref: Optional[str], interfaces: Iterable[Mapping[str, str]]) -> None:
-    """Raise `MissingInterfaceDoc` naming the repo when an interface `doc` is
-    absent from the committed `ref`, or from the working tree when `ref` is None."""
-    def present(doc: str) -> bool:
-        if ref is None:
-            return (repo_dir / doc).is_file()
-        return git_run.run_git(["-C", str(repo_dir), "cat-file", "-e", f"{ref}:{doc}"]).returncode == 0
-
+def check_docs(
+    repo_name: str, present: Callable[[str], bool], interfaces: Iterable[Mapping[str, str]],
+) -> None:
+    """Raise `MissingInterfaceDoc` naming the repo when `present` refuses an interface `doc`."""
     missing = [i["doc"] for i in interfaces if not present(i["doc"])]
     if missing:
         raise MissingInterfaceDoc(f"{repo_name}: .fleet.toml interface doc(s) not in the repo: {missing}")

@@ -133,6 +133,7 @@ from acceptance.docs_index.index_drift_checks import _docs_index_check  # noqa: 
 from acceptance.docs_ratchet_gate import _docs_ratchet_check  # noqa: E402
 from acceptance.fleet_map.fleet_contracts_checks import _fleet_contracts_check  # noqa: E402
 from acceptance.fleet_map.fleet_guide_checks import _fleet_guide_check  # noqa: E402
+from acceptance.fleet_map.sweep_spawn_checks import _sweep_spawn_check  # noqa: E402
 from acceptance.fleet_map.webapp_port_guard import _webapp_port_check  # noqa: E402
 from acceptance.fleet_scope_guard import _fleet_scope_guard_check  # noqa: E402
 from acceptance.glossary.glossary_ratchet_gate import _glossary_ratchet_check  # noqa: E402
@@ -399,6 +400,9 @@ def _run_repo_guards(tally: Tally) -> None:
     # ---- an active repo needs a recognised gate, or it is dormant. Advisory:
     # the inputs are sibling checkouts (fleet-config#562).
     tally.run_unit3(_fleet_gate_check)
+
+    # ---- the sweeps over sibling checkouts cost the same however big the fleet is ----
+    tally.run_unit(_sweep_spawn_check)
 
     # ---- the machine-local registry and its tracked example agree ----
     tally.run_unit(_projects_toml_contract_check)

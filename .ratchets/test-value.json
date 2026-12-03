@@ -96,6 +96,7 @@
     "_skill_git_rules_check": 0,
     "_static_ratchet_check": 4,
     "_structure_ratchet_check": 2,
+    "_sweep_spawn_check": 38,
     "_system_map_coverage_check": 0,
     "_telegram_file_reply_guard_unit_checks": 18,
     "_test_value_ratchet_check": 3,
