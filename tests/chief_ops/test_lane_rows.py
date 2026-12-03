@@ -45,13 +45,17 @@ def _lane_repos():
     return [lane["repo"] for lane in chief_plan.load(_PLAN)["lanes"]]
 
 
-def _stop(sid, *, columns, post_exc=None, managed=None):
+_READ = {"available": True}
+_UNREAD = {"available": False, "error": "session-host unreachable"}
+
+
+def _stop(sid, *, columns, post_exc=None, managed=None, live_sessions=_READ):
     """Drive cmd_stop against a fake launcher; `columns=None` is an unreadable board."""
     def fake(base_url, path, method="GET", body=None, timeout=10.0):
         if path == "/api/board":
             if columns is None:
                 raise urllib.error.URLError("refused")
-            return {"columns": columns}
+            return {"columns": columns, "live_sessions": live_sessions}
         if post_exc is not None:
             raise post_exc
         return {}
@@ -108,6 +112,11 @@ rc, out = _stop(_SID_A, columns=None, managed={_SID_A: {"repo": "app-a", "number
 check(rc == 0 and "PLAN_LANE=unknown reason=board-unreadable" in out and _lane_repos() == ["app-a"],
       f"stop: an unreadable board is unknown and keeps the row, never 'none' (got {out!r})")
 
+_plan((("app-a", "idle", {}),))
+rc, out = _stop(_SID_A, columns=_cols(), managed={_SID_A: {"repo": "app-a", "number": 1}}, live_sessions=_UNREAD)
+check(rc == 0 and "PLAN_LANE=unknown reason=board-unreadable" in out and _lane_repos() == ["app-a"],
+      f"stop: an unread session list is unknown and keeps the row another session may hold (got {out!r})")
+
 _plan((("app-b", "building", {"item": "#2", "session": _SID_B}),))
 rc, out = _stop(_SID_A, columns=_cols(_card_b))
 check("PLAN_LANE=none" in out and _lane_repos() == ["app-b"],
@@ -124,6 +133,12 @@ _plan(_two_lanes)
 rc, out = _stop(_SID_A, columns=None, post_exc=TimeoutError("slow"))
 check(rc == 1 and "UNCONFIRMED" in out and "PLAN_LANE" not in out and len(_lane_repos()) == 2,
       f"stop: UNCONFIRMED keeps the lane row (got {out!r})")
+
+_plan(_two_lanes)
+rc, out = _stop(_SID_A, columns=_cols(), post_exc=TimeoutError("slow"), live_sessions=_UNREAD)
+check(rc == 1 and out.startswith("UNCONFIRMED=") and "session-host unreachable" in out and "STOPPED" not in out
+      and "PLAN_LANE" not in out and len(_lane_repos()) == 2,
+      f"stop: a timed-out stop on an unread session list is UNCONFIRMED, never STOPPED (got {out!r})")
 
 _plan(_two_lanes)
 rc, out = _stop(_SID_A, columns=_cols(_card_b), post_exc=TimeoutError("slow"))

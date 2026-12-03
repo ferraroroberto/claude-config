@@ -554,9 +554,13 @@ def _retire_plan_lane(args: argparse.Namespace, sid: str) -> None:
 
     def read_columns() -> Optional[Dict[str, Any]]:
         try:
-            return launcher._request(args.base_url, "/api/board").get("columns") or {}
+            board = launcher._request(args.base_url, "/api/board")
         except (OSError, ValueError):
             return None
+        # An unread session list arrives as no live cards, which would call a held repo free.
+        if digest.source_unavailable(board, "live_sessions") is not None:
+            return None
+        return board.get("columns") or {}
 
     try:
         print(lane_rows.retire_after_stop(plan_path, sid, read_columns, managed))
@@ -566,13 +570,19 @@ def _retire_plan_lane(args: argparse.Namespace, sid: str) -> None:
 
 def _stop_after_timeout(base_url: str, sid: str, mode: str) -> int:
     """The stop POST went unanswered: one board read says whether it landed.
-    The write alone is never taken as success, and an unreadable board is
-    left as `UNCONFIRMED`."""
+    The write alone is never taken as success, and an unreadable board or an
+    unread session list is left as `UNCONFIRMED`."""
     try:
         board = launcher._request(base_url, "/api/board")
     except (TimeoutError, urllib.error.URLError, ValueError) as exc:
         print(f"UNCONFIRMED=timeout after {launcher.REQUEST_TIMEOUT:g}s; "
               f"follow-up board read failed ({type(exc).__name__}) sid={sid} mode={mode}")
+        return 1
+    unread = digest.source_unavailable(board, "live_sessions")
+    if unread is not None:
+        # No live card on an unread session list is not evidence that the session ended.
+        print(f"UNCONFIRMED=timeout after {launcher.REQUEST_TIMEOUT:g}s; "
+              f"sessions not read: {unread} sid={sid} mode={mode}")
         return 1
     if rails.session_holds_live_pty(board.get("columns") or {}, sid):
         print(f"STILL_LIVE sid={sid} mode={mode} (stop timed out; the board still shows the session alive)")
