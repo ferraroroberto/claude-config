@@ -94,7 +94,7 @@ Report back in this exact shape so the orchestrator can build the digest:
   - Note: <one line if anything surprising came up>
 ```
 
-Print a one-line progress marker per repo as it completes (e.g. `[3/8] home-automation — DRIFT (4)`) so a scheduled run's console shows forward motion. The whole loop runs inside one turn: block on `TaskOutput` for the in-flight window, refill on each return, repeat until that list is drained — the turn never ends with a sub-agent still dispatched (`fleet-config#506`).
+Print a one-line progress marker per repo as it completes (e.g. `[3/8] home-automation — DRIFT (4)`) so a scheduled run's console shows forward motion. The whole loop runs inside one turn: wait for the in-flight window inside it (`E:/automation/fleet-config/docs/workflow-capabilities.md` § Waiting inside a turn), refill on each return, repeat until that list is drained — the turn never ends with a sub-agent still dispatched (`fleet-config#506`).
 
 ### 4. Collect results
 
