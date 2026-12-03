@@ -63,7 +63,7 @@ Capture `out=` verbatim as `SWEEP_RESULT` — never construct/guess the path; `f
 **Wait** with a foreground blocking helper script — never `Monitor`, never a raw backgrounded Bash call (`fleet-config#609`, reopened):
 
 ```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/scheduled/wait_for_sentinel.py --path "$SWEEP_RESULT" --timeout-seconds 560
+.venv/Scripts/python.exe skills/_lib/scheduled/wait_for_sentinel.py --path "$SWEEP_RESULT" --timeout-seconds 560
 ```
 
 **Exit 0** (`SENTINEL-READY <path>`) — sweep done: `cat "$SWEEP_RESULT"` and continue with its JSON. **Exit 2** (`SENTINEL-NOT-READY <path>`) — not a wait-for-notification signal; re-invoke the exact same command again immediately, same turn. `--timeout-seconds 560` keeps a call under the Bash tool's 600s ceiling — the retry is normal, not a failure. **Cap retries at 26** (~4 hours, above the observed 1460s outlier). If `SWEEP_RESULT` still absent after 26 exit-2 results, or carries `{"error": ...}`: treat as pre-flight-class failure — print `Fleet audit plan — sweep did not complete: <reason>` and skip to step 6's delivery assertion (prints `SCHEDULED-RUN-FAILED`); never fabricate a plan line from an unfinished scan. **Never end this turn on an exit-2 result** — only two valid stops: resolved exit 0, or exhausted retry cap.
@@ -173,7 +173,7 @@ Report back in this exact shape so the orchestrator can build the digest:
 
 The `new`/`carried`/`stale`/`resurfaced` counts per bucket come straight from `/codebase-audit` step 10's final report table (from step 8's run-log counts, never recomputed) — lets the digest (step 5) separate genuinely new findings from standing backlog.
 
-Keep the window full: each time a sub-agent returns and its report is recorded, immediately dispatch the next pending repo (up to the 3-in-flight cap, subject to `rate_gate.py check`). Print a one-line progress marker per repo as it completes (e.g. `[3/12] photo-ocr — AUDITED`). Do **not** sleep between dispatches when the gate reads `OK` — refill the moment a slot frees. Entire loop runs in one turn: wait for the in-flight window inside it (`E:/automation/fleet-config/docs/workflow-capabilities.md` § Waiting inside a turn), refill on each return, repeat until the to-audit list is drained — turn never ends with a sub-agent still dispatched (`fleet-config#506`).
+Keep the window full: each time a sub-agent returns and its report is recorded, immediately dispatch the next pending repo (up to the 3-in-flight cap, subject to `rate_gate.py check`). Print a one-line progress marker per repo as it completes (e.g. `[3/12] photo-ocr — AUDITED`). Do **not** sleep between dispatches when the gate reads `OK` — refill the moment a slot frees. Entire loop runs in one turn: wait for the in-flight window inside it (`docs/workflow-capabilities.md` § Waiting inside a turn), refill on each return, repeat until the to-audit list is drained — turn never ends with a sub-agent still dispatched (`fleet-config#506`).
 
 ### 3b. Glossary pass — every repo in `glossary.due`
 

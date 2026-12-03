@@ -44,8 +44,8 @@ Observed on 2026-12-03 in headless `claude -p --output-format stream-json --verb
 A turn that must collect background work (a sub-agent, a `Workflow`, a background command) stays open until the work's completion notification arrives; the notification is delivered between the running turn's tool calls, so no output-reading tool is needed (observed headless for a background `Agent` and for a `Workflow`). Never end the turn to wait for it, and an armed `Monitor` is not a wait: arming it returns at once.
 
 - Work that does not need the result: do it, and the notification arrives between those calls.
-- Nothing else to do: make a bounded foreground wait, and repeat it until the notification has arrived. Use a path that nothing writes, so each call returns `SENTINEL-NOT-READY` with exit 2 after the timeout, which is expected here:
-  `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/scheduled/wait_for_sentinel.py --path <temp-dir>/no-such-sentinel --timeout-seconds <N>`
+- Nothing else to do: make a bounded foreground wait, and repeat it until the notification has arrived. Run it from the fleet-config root with a path that nothing writes, so each call returns `SENTINEL-NOT-READY` with exit 2 after the timeout, which is expected here:
+  `.venv/Scripts/python.exe skills/_lib/scheduled/wait_for_sentinel.py --path <temp-dir>/no-such-sentinel --timeout-seconds <N>`
   Keep `<N>` at 100 or less to refill a dispatch window promptly; up to 560 for an hours-long run, with the shell tool's own `timeout` set to 600000.
 - Work that writes a result file of its own waits on that file with the same helper (exit 0 when it appears).
 

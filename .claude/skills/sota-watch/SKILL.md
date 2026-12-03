@@ -45,7 +45,7 @@ One area at a time, **sequentially** — never fan out research agents in parall
 
 > Area: `<name>`. The fleet's adopted choice is `<adopted>` (verdict: `<verdict>`, `<verdict_date>`, see `<links>`). Has anything shipped or materially changed since `<verdict_date>` that clears these recorded disqualifiers: `<disqualifiers>`? Evidence over marketing claims; a "no change" conclusion is expected and valid.
 
-If deep-research launches background work, wait for it to complete in-turn (`E:/automation/fleet-config/docs/workflow-capabilities.md` § Waiting inside a turn) before moving on. **Fallback:** if the harness is unavailable or fails in the headless run, do 3–5 targeted `WebSearch`/`WebFetch` calls inline for that area instead — a bounded sweep only needs to *detect* a challenger; the filed spike does the real evaluation. Either way the area is checked; log which path ran.
+If deep-research launches background work, wait for it to complete in-turn (`docs/workflow-capabilities.md` § Waiting inside a turn) before moving on. **Fallback:** if the harness is unavailable or fails in the headless run, do 3–5 targeted `WebSearch`/`WebFetch` calls inline for that area instead — a bounded sweep only needs to *detect* a challenger; the filed spike does the real evaluation. Either way the area is checked; log which path ran.
 
 ### 4. Classify
 
