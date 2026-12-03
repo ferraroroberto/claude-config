@@ -295,7 +295,9 @@ Decision below is driven by the project's `## CI expectations` block
   criterion no such proof can show, class `device`, `owner-account`, `physical`, `third-party`, `input-device`, `desktop-session` or `second-machine`. Before any
   gap, use the proof tools in docs/owner-check.md's "Owner-only gaps" (Playwright Chromium + WebKit phone
   profiles, the Mac runner, screenshots + /design-review, the launcher API, satellite SSH, the restart recipe,
-  the hub's TTS, pywinauto/UIA); `finish` refuses a lane-provable criterion and names the tool.
+  the hub's TTS, pywinauto/UIA); `finish` refuses a lane-provable criterion and names the tool. A config edit in
+  your own repo is your step (back up first, never secrets) and a UI criterion under `VISUAL_PROOF=fresh` is
+  validated: neither is a gap.
   Exit 2 → fix the refused flag its `reason=` names and re-run. Step 7 carries its `OWNER_CHECK=` line
   verbatim; `unknown` is its own state, never reported as none.
 - Clear the issue's Fleet Board marker now that the merge is authoritative:
