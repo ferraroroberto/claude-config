@@ -45,16 +45,28 @@ def _git_out(repo: Path, *args: str) -> Optional[str]:
     return res.stdout.strip() if res.returncode == 0 else None
 
 
+def checkout_roots(repo: Path) -> Optional[Tuple[Path, Path]]:
+    """`(<this checkout>/.proof, <primary checkout>/.proof)` from one git call; the two are equal in the primary.
+
+    The primary is found through the shared git dir, so a worktree resolves to it.
+    """
+    out = _git_out(repo, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+    lines = out.splitlines() if out else []
+    if len(lines) != 2:
+        return None
+    return Path(lines[0]) / DIR_NAME, Path(lines[1]).parent / DIR_NAME
+
+
 def proof_root(repo: Path) -> Optional[Path]:
     """`<this checkout>/.proof`: the worktree's own tree when `repo` is a worktree."""
-    top = _git_out(repo, "rev-parse", "--show-toplevel")
-    return Path(top) / DIR_NAME if top else None
+    roots = checkout_roots(repo)
+    return roots[0] if roots else None
 
 
 def primary_root(repo: Path) -> Optional[Path]:
-    """`<primary checkout>/.proof`, found through the shared git dir so a worktree resolves to its primary."""
-    common = _git_out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common).parent / DIR_NAME if common else None
+    """`<primary checkout>/.proof`."""
+    roots = checkout_roots(repo)
+    return roots[1] if roots else None
 
 
 def current_branch(repo: Path) -> Optional[str]:
@@ -117,9 +129,10 @@ def parse_images(pairs: List[str]) -> List[dict]:
 
 def capture(repo: Path, phase: str, manifest: Optional[Path], images: List[dict]) -> Tuple[bool, str]:
     """Copy one phase's screenshots into this branch's staging folder; `(ok, CAPTURED=... line)`."""
-    root, branch = proof_root(repo), current_branch(repo)
-    if root is None or branch is None:
+    roots, branch = checkout_roots(repo), current_branch(repo)
+    if roots is None or branch is None:
         return False, "CAPTURED=none reason=not a git checkout on a named branch"
+    root, primary = roots
     entries: List[dict] = list(images)
     linted = manifest is not None
     if manifest is not None:
@@ -134,8 +147,7 @@ def capture(repo: Path, phase: str, manifest: Optional[Path], images: List[dict]
     data = _load_json(folder / DATA_NAME)
     legs: Dict[str, dict] = {_leg_key(e): e for e in data.get(phase, [])}
     missing = []
-    primary = primary_root(repo)
-    unset = blanked.blanked_settings(root.parent, primary.parent if primary else None)
+    unset = blanked.blanked_settings(root.parent, primary.parent)
     for e in entries:
         name = f"{phase}-{safe_name(str(e.get('state')))}-{e.get('viewport')}-{e.get('theme')}.png"
         try:

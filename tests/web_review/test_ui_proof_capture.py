@@ -7,8 +7,8 @@ failures (no interpreter, no Playwright, app not answering, a leg that failed), 
 checkout's own `.proof/`, and the scratch folder going away afterwards.
 
 Capture artefacts are covered too: `shoot.py`'s leg runs against a fake browser (phone legs open with
-touch and tap; the pointer is off the clicked element at screenshot time), and a real worktree with
-real config provisioning shows which settings are blank reaching the proof page the judge reads.
+touch and tap; the pointer is off the clicked element at screenshot time), and real config provisioning
+of a second checkout shows which settings are blank reaching the proof page the judge reads.
 
 Run: `E:/automation/fleet-config/.venv/Scripts/python.exe tests/web_review/test_ui_proof_capture.py`  (also invoked by tests/run_acceptance.py)
 """
@@ -221,27 +221,28 @@ for label, width, is_phone in (("phone", 390, True), ("390x844", 390, True), ("d
           f"{label}: a phone taps, a desktop clicks, then the pointer leaves — {fake.page.calls}")
 
 
-# A worktree blanks machine-bound settings and removes secrets; the page names them per state.
-primary = init_repo(empty_commit=False)
-side = Path(tempfile.mkdtemp(prefix="ui_proof_wt_")) / "wt"
+# A worktree blanks machine-bound settings and removes secrets; the page names them per state. The two
+# checkouts are plain folders with the store's git lookups stubbed: the provisioning, capture and render are real.
+base = Path(tempfile.mkdtemp(prefix="ui_proof_blank_"))
+primary, side = base / "primary", base / "wt"
+real_store = (store.checkout_roots, store.current_branch)
 try:
-    (primary / ".gitignore").write_text(".proof/\nconfig/\n", encoding="utf-8")
+    (primary / "config").mkdir(parents=True)
+    side.mkdir()
     (primary / ".fleet.toml").write_text('[worktree]\nsecret_config_keys = ["token"]\n', encoding="utf-8")
-    run_git(["-C", str(primary), "add", "-A"])
-    run_git(["-C", str(primary), "commit", "-q", "-m", "base"])
-    (primary / "config").mkdir()
     (primary / "config" / "app.json").write_text(json.dumps(
-        {"fleet_dir": "C:\\somewhere\\private-folder", "roots": ["C:\\one"], "token": "s3cret",
-         "name": "app", "nested": {"data_dir": "D:\\data", "unset": ""}}), encoding="utf-8")
+        {"fleet_dir": "C:\somewhere\private-folder", "roots": ["C:\one"], "token": "s3cret",
+         "name": "app", "nested": {"data_dir": "D:\data", "unset": ""}}), encoding="utf-8")
     check(blanked.blanked_settings(primary, primary) == [], "the primary checkout has nothing blank")
-    run_git(["-C", str(primary), "worktree", "add", "-q", "-b", "fix/9-wt", str(side)])
     with contextlib.redirect_stderr(io.StringIO()):
         worktree_config.copy_runtime_config(primary, side)
     expected = ["fleet_dir", "nested.data_dir", "roots", "token"]
     named = blanked.blanked_settings(side, primary)
     check(named == expected, f"the blanked and removed keys are named — {named}")
+    store.checkout_roots = lambda _repo: (side / ".proof", primary / ".proof")
+    store.current_branch = lambda _repo: "fix/9-wt"
 
-    shot = side.parent / "shot.png"
+    shot = base / "shot.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\nfake")
     ok, line = store.capture(side, "after", None, store.parse_images([f"home:phone-light={shot}"]))
     check(ok and "blanked=" + ",".join(expected) in line, f"the capture line names them — {line!r}")
@@ -264,8 +265,8 @@ try:
           f"an unreadable config reads unknown — {line!r}")
     check(blanked.judge_note([{"state": "home"}]) == "", "no blank setting, no note")
 finally:
-    shutil.rmtree(primary, ignore_errors=True)
-    shutil.rmtree(side.parent, ignore_errors=True)
+    store.checkout_roots, store.current_branch = real_store
+    shutil.rmtree(base, ignore_errors=True)
 
 
 _h.report_and_exit("ui_proof_capture")

@@ -36,13 +36,11 @@ def _unset_keys(primary: object, here: object, secret: Set[str], prefix: str = "
     return [prefix] if primary not in _EMPTY and here in _EMPTY else []
 
 
-def blanked_settings(checkout: Optional[Path], primary: Optional[Path]) -> Optional[List[str]]:
+def blanked_settings(checkout: Path, primary: Path) -> Optional[List[str]]:
     """Dotted config keys blank in this checkout but set in the primary.
 
     `[]` in the primary itself or when nothing differs; `None` when it could not be established.
     """
-    if checkout is None or primary is None:
-        return None
     if checkout.resolve() == primary.resolve():
         return []
     secret = set(worktree_config.worktree_secret_config_keys(primary))
