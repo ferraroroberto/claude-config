@@ -6,7 +6,7 @@ Self-verification comes first. Before calling anything unprovable, a lane runs e
 
 ## Answered on the Board
 
-Roberto answers every owner step on the Board and nowhere else. A step never sends him to GitHub to answer; when the issue needs a comment, the CLI writes it (`clear` for a final answer, `note` for a pending one), run by the Board or the chief. A GitHub page is part of a step only when the step itself happens there, such as reviewing a rendered pull request or changing a repository setting.
+The owner answers every step on the Board and nowhere else. A step never sends him to GitHub to answer; when the issue needs a comment, the CLI writes it (`clear` for a final answer, `note` for a pending one), run by the Board or the chief. A GitHub page is part of a step only when the step itself happens there, such as reviewing a rendered pull request or changing a repository setting.
 
 ## Owner-only gaps
 

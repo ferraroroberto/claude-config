@@ -6,7 +6,6 @@ A step that sends the owner to GitHub to answer is refused before any write, and
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Callable, List
 
 from owner_check import block, repair

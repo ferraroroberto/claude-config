@@ -350,8 +350,7 @@ Every `--brief-file` you dispatch a worker with carries the standard brief. It o
   try on a device carries `needs-validation`, set by `/issue-finish`. **A mechanical step (ff, restart, `install.ps1`, satellite SSH, job repoint, cleanup) is never an owner check or a plan ask**: the lane does it (dispatch-brief rule 6); only the :8446 session-host restart goes to him. `chief_ops.py
   owner-checks` is your only list of both, read from the labels. Keep no parallel
   one in the plan or the handover. He answers on the Board only: never send him to GitHub, write any issue comment yourself. When his Board answer covers an owner item, run
-  `owner_check/cli.py clear <repo>#<N> --answer "…"`; a pending answer with a note is
-  `owner_check/cli.py note <repo>#<N> --answer "…"`, which keeps the label.
+  `owner_check/cli.py clear <repo>#<N> --answer "…"` (pending with a note: `note`, same arguments, which keeps the label).
 - **Sweep finished lane worktrees without asking (fleet-config#910, #1496; the
   one exception to rail 4 and "Acting").** Roberto doesn't use worktrees, and on
   2026-10-18 authorized you to remove finished ones on your own judgment (his
