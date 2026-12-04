@@ -202,6 +202,26 @@ upkeep) on this branch. Integration rules:
 - Echo `/e2e`'s report block into the step-7 summary — the tier + reason
   always appear there, even when the outcome is `skip` or `n/a`.
 
+### 3d. Load run (diffs with background or timing code)
+
+Races that pass on this fast box fail on the slower Mac nightly. Re-run the
+touched unit tests once under a CPU burn, deterministically triggered:
+
+```
+E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/load_run/check.py .
+```
+
+It can take minutes: where the shell tool's limit is shorter, start it in the
+background and wait for it inside this turn. Act on its last line:
+- `LOAD_RUN=pass` → carry on.
+- `LOAD_RUN=fail` (exit 1) → **stop**, like a red gate: fix the race (wait on
+  the work, never a longer sleep), re-run the gate and this check.
+- `LOAD_RUN=skipped reason=…` → nothing ran under load (no background code, no
+  touched test, or another lane gating); carry on.
+- `LOAD_RUN=unknown` (exit 3) → carry on; never report it as a pass.
+
+The line goes verbatim into the step-4 PR body's Validation and the step-7 summary.
+
 ### 4. Push and open the PR
 
 - `git push -u origin <branch>`.
@@ -377,7 +397,7 @@ After step 6, **read [`deploy-coverage.md`](E:/automation/fleet-config/skills/is
 Summarize: issue closed, PR merged, branch deleted, docs updated (or why not),
 the step-5 `BEHIND=` line (`BEHIND=0` or `BEHIND=<n> merged`), the step-5 `MAC_PREMERGE=` line verbatim, gate result
 with its evidence state at merge time (`gate: FRESH` / re-run /
-`STALE → CI watched`), step 3's `**Mac nightly:**` line on its own line when there is one, the step-1 `ACCEPTANCE=` state with each unverifiable criterion
+`STALE → CI watched`), step 3's `**Mac nightly:**` line on its own line when there is one, step 3d's `LOAD_RUN=` line verbatim, the step-1 `ACCEPTANCE=` state with each unverifiable criterion
 listed individually (verifier named), the UX-conformance gate decision (ran / skipped / `ux-full`, plus
 any drift fixed, the `VISUAL_PROOF=` line and the proof page `SENT=` line — step 3b), the `/e2e` report block (source, tier + reason,
 result, maintenance — step 3c), the deploy-coverage decision (n/a / not

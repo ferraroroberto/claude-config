@@ -643,6 +643,10 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "/issue-finish's pre-merge Mac check -- adopter and routing conditions, the routed tests passed on, "
      "fail blocking while unknown does not, and no unsettled run reading as a pass -- with routing, ssh "
      "and git injected (fleet-config#2402)"),
+    ("load_run_check", "e2e/test_load_run_check.py",
+     "/issue-finish's load run -- the background/timing trigger a docs-only diff never matches, the touched "
+     "tests it picks (browser tests left out), fail blocking, skipped with its reason when another lane is "
+     "gating, and unknown never read as a pass -- with diff, lock and runner injected (fleet-config#2412)"),
     ("transcript_capture", "hooks/test_transcript_capture.py",
      "native readers, opt-in routing, session/fork identity and non-destructive rebuilds (#753)"),
     ("conversation_search", "hooks/test_conversation_search.py",

@@ -1,0 +1,127 @@
+"""Unit tests for skills/_lib/load_run/check.py: when `/issue-finish` re-runs the touched tests under load,
+which tests it picks, and how each outcome reads. The diff, lock and runner are injected; no burn starts.
+
+Run it with this repo's venv interpreter; tests/run_acceptance.py also invokes it.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "skills" / "_lib"))
+from load_run import check as lr  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_lib"))
+from check_harness import CheckHarness  # noqa: E402
+
+_h = CheckHarness()
+check = _h.check
+
+
+def hunk(path: str, *lines: str, deleted: bool = False) -> str:
+    new = "/dev/null" if deleted else f"b/{path}"
+    return "\n".join([f"diff --git a/{path} b/{path}", f"--- a/{path}", f"+++ {new}", "@@ -1 +1 @@", *lines]) + "\n"
+
+
+WORKER = hunk("app/board.py", "+    threading.Thread(target=self._answer, daemon=True).start()")
+DOCS = "\n"  # a docs-only diff has no Python hunks at all
+
+# ---- the trigger: background or timing code in added or removed lines, nothing else ----
+check(lr.background_files(WORKER) == ["app/board.py"], "a new background worker triggers the load run")
+check(lr.background_files(DOCS) == [], "a docs-only diff does not trigger it")
+check(lr.background_files(hunk("app/x.py", "+    name = ', '.join(parts)", "-    total = 1")) == [],
+      "a string join or plain code does not trigger it")
+check(lr.background_files(hunk("app/x.py", "-    worker.join(timeout=5)")) == ["app/x.py"],
+      "removing a join is a timing change too")
+check(lr.background_files(hunk("app/gone.py", "-    pool = ThreadPoolExecutor(4)", deleted=True)) == ["app/gone.py"],
+      "a deleted file is named by its old path")
+check(lr.background_files(hunk("app/x.py", "---- a separator line that looks like a header", "+x = 1")) == [],
+      "a removed line starting with dashes is content, not a header")
+
+with tempfile.TemporaryDirectory() as td:
+    repo = Path(td) / "some-app-wt-1"
+    (repo / "app").mkdir(parents=True)
+    (repo / "tests" / "unit").mkdir(parents=True)
+    (repo / "tests" / "e2e").mkdir(parents=True)
+    files = {
+        "app/board.py": "import threading\n",
+        "tests/unit/test_board.py": "def test_x():\n    pass\n",
+        "tests/unit/test_answers.py": "from app.board import answer\n",
+        "tests/unit/test_other.py": "import json\n",
+        "tests/e2e/test_board_page.py": "from app import board\n",
+        "pytest.ini": "[pytest]\n",
+        ".fleet.toml": '[ci.nightly]\nunit = ["tests", "--ignore=tests/e2e"]\ne2e = ["tests/e2e", "--e2e-autoboot"]\n',
+    }
+    for rel, body in files.items():
+        (repo / rel).write_text(body, encoding="utf-8")
+    tracked = sorted(p for p in files if p.endswith(".py"))
+    interpreter = repo / ".venv" / "python.exe"
+
+    # ---- which tests: named after or importing a changed module; browser tests left out ----
+    picked = lr.touched_tests(repo, ["app/board.py"], tracked, lr.browser_prefixes(repo))
+    check(picked == ["tests/unit/test_answers.py", "tests/unit/test_board.py"], f"touched tests: {picked}")
+    picked = lr.touched_tests(repo, ["tests/unit/test_other.py", "README.md"], tracked, [])
+    check(picked == ["tests/unit/test_other.py"], f"a changed test is itself touched: {picked}")
+
+    marker = Path(td) / "burn.marker"
+
+    def run_check(diff=("app/board.py", WORKER), lock=(marker, None), results=None, python=interpreter):
+        calls: list = []
+        if lock[0] is not None:
+            lock[0].write_text("", encoding="utf-8")
+
+        def run(argvs, where):
+            calls.append((argvs, where))
+            return results if results is not None else [(label, 0, "") for label, _a in argvs]
+
+        names, text = diff if diff is not None else (None, None)
+        code, line = lr.check(
+            repo, "origin/main",
+            diff=lambda _r, _b: None if names is None else ([names], text),
+            tracked=lambda _r: tracked, python=lambda _r: python,
+            acquire=lambda _n: lock, run=run, report=lambda _line: None)
+        return code, line, calls, lock[0] is not None and not lock[0].exists()
+
+    # ---- pass: one pytest call for the touched tests, the lock released, the result printed ----
+    code, line, calls, released = run_check()
+    check(code == 0 and line == "LOAD_RUN=pass tests=2 seconds=0", f"pass: {line}")
+    argv = calls[0][0][0][1] if calls else []
+    check(argv[1:3] == ["-m", "pytest"] and argv[-2:] == ["tests/unit/test_answers.py", "tests/unit/test_board.py"],
+          f"pytest gets exactly the touched tests: {argv}")
+    check(released, "the box lock is released after the run")
+
+    # ---- fail: a test that read background state too early is red under load, and blocks ----
+    code, line, _c, released = run_check(results=[("pytest", 1, "assert status == 'done'")])
+    check(code == 1 and line == "LOAD_RUN=fail tests=2 failed=pytest", f"fail: {line}")
+    check(released, "the lock is released after a red run too")
+    code, line, _c, _r = run_check(results=[("pytest", None, "timed out")])
+    check(code == 1 and line.startswith("LOAD_RUN=fail"), f"a hang under load is a failure: {line}")
+
+    # ---- skipped, each with its reason; nothing runs ----
+    code, line, calls, _r = run_check(diff=("README.md", DOCS))
+    check(code == 0 and line.startswith("LOAD_RUN=skipped reason=no background") and not calls, f"docs: {line}")
+    code, line, calls, _r = run_check(diff=("app/solo.py", hunk("app/solo.py", "+time.sleep(1)")))
+    check(code == 0 and "no unit test touches" in line and not calls, f"no touched test: {line}")
+    gating = [{"pid": 4242, "repo": "other-app", "mode": "gate", "started": "now"}]
+    code, line, calls, released = run_check(lock=(None, gating))
+    check(code == 0 and line.startswith("LOAD_RUN=skipped reason=another lane is gating") and not calls
+          and not released, f"another lane gating: {line}")
+
+    # ---- unknown: never a pass, never a skip ----
+    code, line, calls, _r = run_check(lock=(None, None))
+    check(code == 3 and line.startswith("LOAD_RUN=unknown") and not calls, f"unreadable lock: {line}")
+    code, line, calls, _r = run_check(diff=None)
+    check(code == 3 and line.startswith("LOAD_RUN=unknown") and not calls, f"no diff: {line}")
+    code, line, calls, _r = run_check(python=None)
+    check(code == 3 and line.startswith("LOAD_RUN=unknown") and not calls, f"no venv: {line}")
+
+    # ---- a script-style repo (no pytest config) runs each touched test file on its own ----
+    (repo / "pytest.ini").unlink()
+    code, line, calls, _r = run_check()
+    labels = [label for label, _a in calls[0][0]] if calls else []
+    check(code == 0 and labels == ["tests/unit/test_answers.py", "tests/unit/test_board.py"],
+          f"script-style: one command per test file: {labels}")
+
+_h.report_and_exit("load_run_check")
