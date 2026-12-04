@@ -8,7 +8,7 @@ Evaluation spike: can any third-party "context/token reduction" tool beat the fl
 - **Token metric:** `context_filter.estimate_tokens` (chars ÷ 4, ceiling) applied uniformly to raw and compressed output.
 - **Hook firing test:** per candidate, hook installed globally, then a headless `claude -p` session (Sonnet, `bypassPermissions`) instructed to run `git log --oneline -3` via the Bash tool; firing was judged by the candidate's own tracking DB recording the interception AND the session returning correct output. `~/.claude/settings.json` backed up before and hash-verified restored after every test.
 - **Trust gate:** pinned-version source audit + all-runs network capture through a local logging proxy (`HTTP(S)_PROXY` → 127.0.0.1 listener recording every CONNECT; Go/Rust HTTP clients honor proxy env). No live `curl|sh` / `irm|iex` was ever executed.
-- **Live A/B session benchmark:** one fixed, revertible `home-automation` task (add `started_at` to `/api/version` + test, issue 489) implemented end-to-end by a fresh headless Sonnet session per condition, full `/issue-start 489 now` ceremony through the green backend gate, stopping before ship, fully reverted between conditions. Per-session tokens isolated via `OTEL_RESOURCE_ATTRIBUTES=project.name=ab-<condition>` and read from local-llm-hub's telemetry (`/admin/api/telemetry/claude-code/usage`). Identical prompt file for every condition (recorded below). An independent judge agent scored the outcomes afterward.
+- **Live A/B session benchmark:** one fixed, revertible web-app task (add `started_at` to `/api/version` + test, issue 489) implemented end-to-end by a fresh headless Sonnet session per condition, full `/issue-start 489 now` ceremony through the green backend gate, stopping before ship, fully reverted between conditions. Per-session tokens isolated via `OTEL_RESOURCE_ATTRIBUTES=project.name=ab-<condition>` and read from local-llm-hub's telemetry (`/admin/api/telemetry/claude-code/usage`). Identical prompt file for every condition (recorded below). An independent judge agent scored the outcomes afterward.
 
 ## Static corpus results
 
@@ -72,7 +72,7 @@ Reconciliation with the minimal-MCP doctrine (global CLAUDE.md; [`mcp-context-au
 
 ## Live A/B session benchmark
 
-Fixed task: the `home-automation` change above (issue 489). Worker prompt (verbatim, identical per condition):
+Fixed task: the web-app change above (issue 489). Worker prompt (verbatim, identical per condition):
 
 ```
 /issue-start 489 now

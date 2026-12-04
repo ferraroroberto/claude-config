@@ -32,7 +32,7 @@ Per-tool breakdown of the live ones: `notion-fetch` 45, `notion-search` 33, `not
 
 ### What the numbers say
 
-- **One workflow dominates.** Notion is 115 of 167 invocations (69%), and every Notion call comes from the `life-os` daily journal. The entire "real automation" value of the connector set is one skill.
+- **One workflow dominates.** Notion is 115 of 167 invocations (69%), and every Notion call comes from the daily journal. The entire "real automation" value of the connector set is one skill.
 - **Five connectors are pure context tax.** Google Drive, Spotify, Supabase, Uber Eats, Zoom have **never once** been invoked across 945 transcripts. They contribute **53 tool schemas** (Supabase alone is 29) and provide zero value.
 - **Slack is already off MCP for automation.** Completion pings and file posts go through `hooks/notify_send.py` / `hooks/notify_complete.py` (stdlib Python, bot identity). The 33 Slack MCP calls are ad-hoc/interactive; nothing unattended depends on the connector.
 - **Gmail/Calendar are low, interactive, and undepended-on.**
@@ -49,7 +49,7 @@ Ordered by value-for-effort:
 
 1. **Disable the five zero-use connectors now** (Google Drive, Spotify, Supabase, Uber Eats, Zoom) in claude.ai → Connectors. Removes 53 tool schemas for zero functional loss. No code, no migration — pure win.
 2. **Disable Slack, Gmail, Calendar as default connectors.** Automation doesn't depend on them; re-enable interactively when genuinely needed. Slack's automation path (the Python helper) is unaffected.
-3. **Migrate the journal off the Notion MCP** (in `life-os`) onto a Notion REST script, reusing the proven `inspiration-system/src/notion_client.py` pattern (`NOTION_API_TOKEN` integration). Once it's proven, disable the Notion connector too. This converts the only real connector dependency into a script and reclaims the last 14 schemas.
+3. **Migrate the journal off the Notion MCP** onto a Notion REST script, reusing the proven `inspiration-system/src/notion_client.py` pattern (`NOTION_API_TOKEN` integration). Once it's proven, disable the Notion connector too. This converts the only real connector dependency into a script and reclaims the last 14 schemas.
 4. **Leave `mcp-personal-onedrive` as-is.** It serves the claude.ai web/mobile gap (consumer OneDrive) and is not loaded into Claude Code, so it costs nothing here.
 
 End state: **zero account connectors enabled by default**, the journal running on a script, and any interactive need met by toggling a connector on for that session. Estimated reclaim: the full ~20–30K-token connector tax (confirm via `/context`).

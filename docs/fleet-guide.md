@@ -39,7 +39,7 @@ flowchart TB
 
 - **Compute.** One home PC is the whole server. Its GPU runs the local language and speech models; nothing in the stack runs on rented cloud machines. Keeping it local is a preference, not a constraint.
 - **Access.** The owner reaches the PC from the phone, a laptop or the PC itself. Tailscale, a private mesh network, is the only path to sensitive surfaces such as a live terminal. Cloudflare named tunnels give a few bearer-token-gated surfaces a public address. On the home network, apps answer directly on their local ports.
-- **Enabling tools.** The shared services. `app-launcher` is the front door to everything (coding sessions, apps, jobs and the Board where work is planned); `local-llm-hub` is the gateway for every model call; `voice-transcriber` owns the speech-to-text server other apps reuse; `photo-ocr` turns photos into text. Each one is used by more than one working app.
+- **Enabling tools.** The shared services. `app-launcher` is the front door to everything (coding sessions, apps, jobs and the Board where work is planned); `local-llm-hub` is the gateway for every model call; `voice-transcriber` owns the speech-to-text server other apps reuse; the OCR service turns photos into text. Each one is used by more than one working app.
 - **Working apps.** What the owner uses day to day, split into interactive web apps (`working-web`) and non-interactive pipelines and batch jobs (`working-pipe`).
 - **Governance.** `project-scaffolding` is the canonical template: its `CLAUDE.md`, layout, vendored UI components and ratchet scripts are what every repo derives from. `fleet-config`, this repo, holds the agent configuration installed on the machine: global instructions, hooks, skills, the design system and the architecture map.
 
