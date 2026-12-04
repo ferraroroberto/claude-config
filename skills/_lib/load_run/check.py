@@ -41,6 +41,7 @@ import box_lock  # noqa: E402
 from fleet_core import fleet_toml  # noqa: E402
 from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 from git_run import changed_files, resolve_default_branch_ref, run_git  # noqa: E402
+from no_window import NO_WINDOW  # noqa: E402
 
 # The burn helper lives with the tests it was written for; the junctioned
 # skills path resolves back into this repo, so the import follows it there.
@@ -196,6 +197,8 @@ def _try_lock(repo_name: str) -> Tuple[Optional[Path], Optional[list]]:
 def _run_under_load(argvs: List[Tuple[str, List[str]]], repo: Path) -> List[Tuple[str, Optional[int], str]]:
     """Each command below normal priority under the burn: ``(label, exit or None, output tail)``."""
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    # The burn helper's own kwargs carry POSIX's niceness; the Windows class is named here.
+    priority = {k: v for k, v in cpu_burn.below_normal_kwargs().items() if k != "creationflags"}
     results: List[Tuple[str, Optional[int], str]] = []
     with cpu_burn.burning(cpu_burn.core_count() * BURNERS_PER_CORE):
         time.sleep(BURN_WARMUP_SECONDS)
@@ -204,7 +207,7 @@ def _run_under_load(argvs: List[Tuple[str, List[str]]], repo: Path) -> List[Tupl
                 res = subprocess.run(argv, cwd=repo, env=env, stdin=subprocess.DEVNULL,
                                      capture_output=True, text=True, encoding="utf-8",
                                      errors="replace", timeout=COMMAND_TIMEOUT_SECONDS,
-                                     **cpu_burn.below_normal_kwargs())
+                                     creationflags=NO_WINDOW | cpu_burn.BELOW_NORMAL, **priority)
             except subprocess.TimeoutExpired:
                 results.append((label, None, f"timed out after {COMMAND_TIMEOUT_SECONDS}s"))
                 continue

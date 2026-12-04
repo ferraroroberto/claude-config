@@ -208,7 +208,7 @@ Races that pass on this fast box fail on the slower Mac nightly. Re-run the
 touched unit tests once under a CPU burn, deterministically triggered:
 
 ```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/load_run/check.py .
+E:/automation/fleet-config/.venv/Scripts/python.exe $HOME/.claude/skills/_lib/load_run/check.py .
 ```
 
 It can take minutes: where the shell tool's limit is shorter, start it in the
