@@ -65,6 +65,26 @@ with tempfile.TemporaryDirectory() as td:
     picked = lr.touched_tests(repo, ["tests/unit/test_other.py", "README.md"], tracked, [])
     check(picked == ["tests/unit/test_other.py"], f"a changed test is itself touched: {picked}")
 
+    # ---- a package module with a common name matches only through its package ----
+    for pkg in ("load_run", "mac_premerge"):
+        (repo / pkg).mkdir()
+        (repo / pkg / "__init__.py").write_text("", encoding="utf-8")
+        (repo / pkg / "check.py").write_text("", encoding="utf-8")
+    pkg_tests = {
+        "tests/unit/test_load_run_check.py": "",
+        "tests/unit/test_runner.py": "from load_run import check as lr\n",
+        "tests/unit/test_dotted.py": "import skills.load_run.check\n",
+        "tests/unit/test_mac.py": "from mac_premerge import check\n",
+        "tests/unit/test_check.py": "import json\n",
+    }
+    for rel, body in pkg_tests.items():
+        (repo / rel).write_text(body, encoding="utf-8")
+    picked = lr.touched_tests(repo, ["load_run/check.py"], sorted(pkg_tests), [])
+    check(picked == ["tests/unit/test_dotted.py", "tests/unit/test_load_run_check.py", "tests/unit/test_runner.py"],
+          f"only load_run's check, never another package's or a bare test_check: {picked}")
+    for rel in pkg_tests:
+        (repo / rel).unlink()
+
     marker = Path(td) / "burn.marker"
 
     def run_check(diff=("app/board.py", WORKER), lock=(marker, None), results=None, python=interpreter):

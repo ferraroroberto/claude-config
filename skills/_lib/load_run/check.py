@@ -34,7 +34,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path, PurePosixPath
-from typing import Callable, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import box_lock  # noqa: E402
@@ -126,32 +126,48 @@ def browser_prefixes(repo: Path) -> List[str]:
     return [str(e).strip("/") + "/" for e in entries if isinstance(e, str) and e and not e.startswith("-")]
 
 
+def module_import(repo: Path, path: str) -> Optional[Tuple[re.Pattern, str]]:
+    """``(import pattern, test-name key)`` for a changed module, or ``None`` for none.
+
+    A module inside a package is matched through its package (``pkg.mod``, or
+    ``from pkg import mod``), since a bare name like ``check`` or ``cli`` recurs
+    across packages and would pull in every test importing any of them.
+    """
+    posix = PurePosixPath(path)
+    if posix.suffix != ".py" or is_test_file(path) or posix.stem in ("__init__", "conftest", "__main__"):
+        return None
+    stem, parent = re.escape(posix.stem), posix.parent
+    if parent.name and (repo / parent / "__init__.py").is_file():
+        pkg = re.escape(parent.name)
+        return (re.compile(rf"^\s*(?:from|import)\s+(?:[\w.]+\.)?{pkg}\.{stem}\b"
+                           rf"|^\s*from\s+(?:[\w.]+\.)?{pkg}\s+import\s+[^\n]*\b{stem}\b", re.MULTILINE),
+                f"{parent.name}_{posix.stem}")
+    return re.compile(rf"^\s*(?:from|import)\s+(?:[\w.]+\.)?{stem}\b", re.MULTILINE), posix.stem
+
+
 def touched_tests(repo: Path, changed: Iterable[str], tracked: Sequence[str],
                   exclude: Sequence[str]) -> List[str]:
     """Changed tests plus the tests named after, or importing, a changed module."""
     def kept(path: str) -> bool:
-        return is_test_file(path) and not any(path.startswith(p) for p in exclude) \
-            and (repo / path).is_file()
+        return is_test_file(path) and not any(path.startswith(p) for p in exclude)             and (repo / path).is_file()
 
+    changed = list(changed)
     tests: List[str] = [p for p in changed if kept(p)]
-    stems: Set[str] = {PurePosixPath(p).stem for p in changed
-                       if p.endswith(".py") and not is_test_file(p)} - {"__init__", "conftest", "__main__"}
-    if not stems:
+    modules = [m for m in (module_import(repo, p) for p in changed) if m is not None]
+    if not modules:
         return tests
-    importer = re.compile(r"^\s*(from\s+[\w.]*\b(%s)\b|import\s+[\w.]*\b(%s)\b|from\s+[\w.]+\s+import\s+.*\b(%s)\b)"
-                          % ((("|".join(map(re.escape, sorted(stems)))),) * 3), re.MULTILINE)
+    names = {key for _pattern, key in modules}
     for path in tracked:
         if path in tests or not kept(path):
             continue
-        name = PurePosixPath(path).stem
-        if name.removeprefix("test_").removesuffix("_test") in stems:
+        if PurePosixPath(path).stem.removeprefix("test_").removesuffix("_test") in names:
             tests.append(path)
             continue
         try:
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if importer.search(text):
+        if any(pattern.search(text) for pattern, _key in modules):
             tests.append(path)
     return tests
 
