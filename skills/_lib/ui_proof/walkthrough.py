@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 from fleet_core import runtime_files
 
-from ui_proof import proof, store
+from ui_proof import blanked, proof, store
 
 # send_file.py accepts files under %TEMP%/claude, so the sendable copy goes there.
 SEND_SUBDIR = ("claude", "ui-proof")
@@ -68,8 +68,10 @@ def _state_section(folder: Path, data: dict, state: str, lines: List[str]) -> st
         heading = "<ul>" + "".join(f"<li>{html.escape(t)}</li>" for t in lines) + "</ul>"
     else:
         heading = f"<h2>{html.escape(lines[0]) if lines else 'Other captured state'}</h2>"
+    note = blanked.judge_note(list(after.values()))
+    brief = f"<ul class=\"small\"><li>{html.escape(note)}</li></ul>" if note else ""
     return (f"<section>{heading}<div class=\"small\">state <code>{html.escape(state)}</code></div>"
-            f"{rows}</section>")
+            f"{brief}{rows}</section>")
 
 
 def _lint_block(data: dict) -> str:

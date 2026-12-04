@@ -2,7 +2,8 @@
 
 `capture_run.py` spawns this file by path with the target repo's own `.venv` interpreter, because
 Playwright lives in the fleet apps' venvs and this repo's venv stays stdlib-only. It loads the URL
-(a loopback instance of the app), optionally clicks the given selectors to reach the state, and
+(a loopback instance of the app), optionally clicks the given selectors to reach the state (taps
+on a phone-width leg, which opens with touch), moves the pointer off the page, and
 writes `<out>/<viewport>-<theme>.png` for each leg plus `<out>/shots.json`.
 
     <target-venv-python> shoot.py --url URL --out DIR --viewport phone=390x844 --viewport desktop=1280x900
@@ -25,6 +26,12 @@ from fleet_core import runtime_files  # noqa: E402
 SETTLE_MS = 2000
 CLICK_SETTLE_MS = 800
 TIMEOUT_MS = 15000
+# Narrower than any tablet: such a leg opens as a phone (touch, mobile layout, taps), so no
+# mouse-only styling or bars show up in a "phone" screenshot.
+PHONE_BELOW_PX = 600
+# Outside the viewport, so nothing stays hovered; (0, 0) would hover whatever sits in the corner.
+OFF_PAGE = (-1, -1)
+HOVER_SETTLE_MS = 300  # long enough for a hover transition to fade out
 
 
 def _size(text: str) -> Dict[str, int]:
@@ -39,7 +46,9 @@ def _leg(browser, args: argparse.Namespace, label: str, size: Dict[str, int], th
     leak between legs. The loop is the explicit viewport x theme list the caller passes, walked one leg at a time.
     """
     png = Path(args.out) / f"{label}-{theme}.png"
-    ctx = browser.new_context(viewport=size, color_scheme=theme, ignore_https_errors=True)
+    phone = size["width"] < PHONE_BELOW_PX
+    ctx = browser.new_context(viewport=size, color_scheme=theme, ignore_https_errors=True,
+                              has_touch=phone, is_mobile=phone)
     try:
         if args.theme_storage_key:
             ctx.add_init_script(f"try{{localStorage.setItem({json.dumps(args.theme_storage_key)},{json.dumps(theme)})}}catch(e){{}}")
@@ -49,8 +58,10 @@ def _leg(browser, args: argparse.Namespace, label: str, size: Dict[str, int], th
         page.evaluate("t => { document.documentElement.dataset.theme = t; }", theme)
         page.wait_for_timeout(args.wait_ms)
         for selector in args.click:
-            page.click(selector)
+            (page.tap if phone else page.click)(selector)
             page.wait_for_timeout(CLICK_SETTLE_MS)
+        page.mouse.move(*OFF_PAGE)
+        page.wait_for_timeout(HOVER_SETTLE_MS)
         page.screenshot(path=str(png))
     finally:
         ctx.close()
