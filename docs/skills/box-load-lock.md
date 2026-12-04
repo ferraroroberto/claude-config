@@ -18,6 +18,7 @@ A red-under-load proof runs CPU burners across the whole machine. Below-normal p
 ## Who takes it
 
 - `tests/_lib/cpu_burn.py` holds it exclusively for the whole burn. If it times out it exits 3 before starting any burner and prints the holders (`--lock-timeout-minutes` sets the wait).
+- `skills/_lib/load_run/check.py`, `/issue-finish`'s load run, takes it exclusively for its burn and never waits: one look, and a held lock skips the run (`LOAD_RUN=skipped reason=another lane is gating (...)`). An unreadable lock state is `LOAD_RUN=unknown`.
 - `tests/run_acceptance.py` holds it shared for the whole run. A timeout ends it with an `UNKNOWN  box_load_lock` line naming the holder and exit 3: no check ran, so nothing failed.
 - A gate in another repo wraps its command:
 
