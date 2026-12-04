@@ -480,9 +480,17 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
     ("pr_body", "repo/test_pr_body.py",
      "a finish PR body is refused rule by rule -- closing refs that are not "
      "the branch's issue, images, AI attribution or session links, a missing "
-     "`Merge danger:` line, a ticked box with no DONE verdict or FRESH gate "
+     "`Merge danger:` line, a missing or bare `Resting check:` line or `Q4 no` "
+     "over a vendored edit, a ticked box with no DONE verdict or FRESH gate "
      "-- passes when clean, and an unreadable PR is NOT CONFIRMED (exit 3), "
      "never a pass"),
+    ("resting_check", "resting_check/test_resting_check.py",
+     "the resting check's deterministic answers -- a vendored file edited in "
+     "place is Q4 yes (uncommitted, committed or new), a dest changed with its "
+     "sha is a re-vendor, no manifest is no, a malformed manifest or "
+     "unresolvable base is unknown, a doc naming a changed file is a mirror "
+     "hint, a new Python or JavaScript function repeating an existing name is "
+     "a copy hint -- against throwaway git repos (fleet-config#2419)"),
     ("debug_tags", "repo/test_debug_tags.py",
      "a branch that adds a `[DEBUG-<id>]` tagged line is refused before the "
      "PR, committed, uncommitted or untracked, a clean branch passes, and an "

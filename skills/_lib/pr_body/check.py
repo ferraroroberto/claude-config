@@ -15,9 +15,12 @@ Rules, each refused with its own message naming the fix:
                 `**Mac nightly:** unverified (<paths>)` line; with no such print the body carries no such line
   ticked-box    a ticked test-plan box needs a `DONE` acceptance verdict (`--verdicts`, the file
                 `acceptance_audit.py` tallied) or, for a gate box, a `FRESH` gate_evidence record
+  resting-check one `**Resting check:** Q1 .. · Q2 .. · Q3 .. · Q4 ..` line, each `no` or `yes` with what it
+                is (docs/skills/resting-check.md); `Q4 no` is refused when `resting_check` finds a
+                vendored file edited in place in the `--gate-repo` checkout
 
 Exit 0 pass, 1 refused, 3 NOT CONFIRMED -- the PR, the issue's labels, the verdicts or a gate or red record
-could not be read, or the Mac nightly state is unknown; neither is a pass. Forward-only: it reads one PR, there is no baseline. stdlib only.
+could not be read, or the Mac nightly state or the vendored-edit answer is unknown; neither is a pass. Forward-only: it reads one PR, there is no baseline. stdlib only.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gate_evidence  # noqa: E402
 from fleet_core.utf8_stdio import ensure_utf8_stdio  # noqa: E402
 from git_run import run_gh  # noqa: E402
+from resting_check.checks import q4_state  # noqa: E402
 
 # A `gh` read of one PR is a short lookup; past this it is reported unreadable, not waited on.
 GH_TIMEOUT_S = 60
@@ -54,6 +58,15 @@ _FULL_PART_OF_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _GATE_WORD_RE = re.compile(r"\bgate\b", re.IGNORECASE)
+
+# Each answer is `no`, or `yes` followed by what it is; the line's form: docs/skills/resting-check.md.
+_ANSWER = r"(?:no|yes\b[^·\n]*?)"
+_RESTING_RE = re.compile(
+    rf"^\*\*Resting check:\*\*\s+Q1\s+(?P<q1>{_ANSWER})\s+·\s+Q2\s+(?P<q2>{_ANSWER})\s+·\s+"
+    rf"Q3\s+(?P<q3>{_ANSWER})\s+·\s+Q4\s+(?P<q4>{_ANSWER})\s*$",
+    re.MULTILINE,
+)
+_RESTING_TEMPLATE = "`**Resting check:** Q1 no · Q2 no · Q3 no · Q4 no`"
 
 _EXEMPT_RE = re.compile(r"^\*\*Red-first:\*\*\s+exempt\s+·\s+(?P<reason>\S.*)$", re.MULTILINE)
 
@@ -132,6 +145,23 @@ def _mac_findings(body: str, state: str, paths: List[str], reason: str) -> Tuple
         return ["mac-nightly: the gate reported no probe change; delete the `**Mac nightly:**` line "
                 "(no print means no claim, never `verified`)"], []
     return [], []
+
+
+def _resting_findings(body: str, resting: Tuple[str, List[Tuple[str, str]], str]) -> Tuple[List[str], List[str]]:
+    match = _RESTING_RE.search(prose(body, inline_code=False))
+    if match is None:
+        return [f"resting-check: add one line {_RESTING_TEMPLATE} answering the four questions in "
+                f"docs/skills/resting-check.md; a `yes` names what it is and why it stays"], []
+    bare = [q.upper() for q in ("q1", "q2", "q3", "q4") if match.group(q).strip() == "yes"]
+    refused = [f"resting-check: {', '.join(bare)} says `yes` without what it is; name it, e.g. `yes (<path>: <why it stays>)`"] if bare else []
+    state, edits, reason = resting
+    if state == "unknown":
+        return refused, [f"resting-check: whether this diff edits a vendored file is unknown: {reason}"]
+    if state == "yes" and match.group("q4") == "no":
+        shown = ", ".join(f"{path} ({key})" for path, key in edits)
+        refused.append(f"resting-check: Q4 says no but the diff edits vendored files in place: {shown}; "
+                       f"revert them and fix upstream, or answer `Q4 yes (<why>)`")
+    return refused, []
 
 
 def prose(body: str, *, inline_code: bool = True) -> str:
@@ -228,6 +258,7 @@ def _box_findings(boxes: List[str], verdicts: List[Dict[str, Any]], gate_state: 
 def evaluate(
     body: str, *, closing: List[IssueRef], issue: IssueRef, verdicts: List[Dict[str, Any]], gate_state: str, allow_images: bool,
     is_bug: bool = False, red_state: str = "MISSING", mac: Tuple[str, List[str], str] = ("none", [], ""),
+    resting: Tuple[str, List[Tuple[str, str]], str] = ("no", [], ""),
 ) -> Tuple[List[str], List[str]]:
     """``(refused, unconfirmed)``: one ``<rule>: <fix>`` line per violation, one line per unestablished fact."""
     refused = _closing_findings(closing, issue, body)
@@ -246,7 +277,9 @@ def evaluate(
         red_refused, red_unconfirmed = _red_findings(red_state)
         refused, unconfirmed = refused + red_refused, unconfirmed + red_unconfirmed
     mac_refused, mac_unconfirmed = _mac_findings(body, *mac)
-    return refused + mac_refused + box_refused, unconfirmed + mac_unconfirmed
+    rest_refused, rest_unconfirmed = _resting_findings(body, resting)
+    return (refused + mac_refused + rest_refused + box_refused,
+            unconfirmed + mac_unconfirmed + rest_unconfirmed)
 
 
 def parse_pr(raw: str) -> Tuple[str, str, List[IssueRef]]:
@@ -332,7 +365,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="the branch's issue: N, or owner/name#N when it lives in another repo than the PR")
     parser.add_argument("--repo", help="the PR's owner/name when not the current checkout")
     parser.add_argument("--verdicts", type=Path, help="the filled acceptance_audit.py verdicts JSON")
-    parser.add_argument("--gate-repo", type=Path, default=Path.cwd(), help="checkout whose gate record backs a gate box")
+    parser.add_argument("--gate-repo", type=Path, default=Path.cwd(),
+                        help="checkout whose gate record backs a gate box and whose diff answers Q4")
     parser.add_argument("--gate-label", default="gate")
     parser.add_argument("--red-label", default="red", help="label of the failing pre-fix run a bug PR needs")
     parser.add_argument("--allow-images", action="store_true", help="a private repo opting out of the image rule")
@@ -365,7 +399,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     refused, unconfirmed = evaluate(body, closing=closing, issue=issue, verdicts=verdicts, gate_state=gate_state,
                                     allow_images=args.allow_images, is_bug=is_bug, red_state=red_state,
-                                    mac=gate_evidence.mac_nightly_state(args.gate_repo.resolve(), args.gate_label))
+                                    mac=gate_evidence.mac_nightly_state(args.gate_repo.resolve(), args.gate_label),
+                                    resting=q4_state(args.gate_repo.resolve()))
     if refused:
         print("PR_BODY=refused")
         for line in refused:

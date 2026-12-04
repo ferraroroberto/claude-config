@@ -169,7 +169,9 @@ there is no user-scope `verify` skill.
 **3f. Sanity sweep for unintended damage.** Read `git diff main...HEAD`.
 Anything outside the change's stated scope — revert that hunk or stop and ask. Watch for: unintended dependency bumps, removed tests, weakened
 assertions, suppressed warnings, silently-broadened exception handlers,
-`.gitignore` edits.
+`.gitignore` edits. Then run the resting check: fleet-config's `skills/_lib/resting_check/check.py .` (its `.venv` Python)
+and answer its four questions ([resting-check](../../docs/skills/resting-check.md));
+fix each `yes` now, or carry it into the PR's `**Resting check:**` line with why it stays.
 
 **3g. Self-critique pass.** 30 seconds: "what would a senior, perfectionist
 reviewer reject?" (scaffolding `CLAUDE.md` Senior-dev check). Fix anything
