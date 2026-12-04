@@ -49,6 +49,28 @@ _SECRET = re.compile(r"(?<![a-z])(password|passwd|token|secret|api[_-]?key|pin)(
 _EMPTY_EXPECT = re.compile(r"^\W*(it )?(just )?(works?|working|success(ful)?|ok(ay)?|passes|done|fine)"
                            r"( (fine|correctly|properly|as expected))?\W*$", re.IGNORECASE)
 _MIN_EXPECT_WORDS = 3
+# The owner answers on the Board, so a step may not send him to GitHub to answer: an issue
+# page to open, or an issue or PR to write on. A PR, settings or file page stays allowed,
+# since the step itself can happen there. A noun ("a comment on the issue") or a gap that
+# passes through the Board ("answer on the Board; the chief writes it on the issue") is not one.
+_GITHUB_GAP = r"(?:(?![.;!?](?:\s|$))(?!\bboard\b).){0,80}?\b(?:on|in|into|to|under)\s+(?:(?:the|that|this|its)\s+)?"
+_GITHUB_ANSWER = re.compile(
+    r"github\.com/[^/\s]+/[^/\s]+/issues/\d+"
+    r"|\bgh (?:issue|pr) comment\b"
+    r"|(?<!\ba )(?<!\bthe )\b(?:comment|reply|respond|answer)\b" + _GITHUB_GAP + r"github\b"
+    r"|(?<!\ba )(?<!\bthe )\b(?:comment|reply|respond|answer|write|post|paste|record|"
+    r"(?:leave|add)\s+(?:a\s+|your\s+)?(?:comment|note|reply|answer))\b" + _GITHUB_GAP
+    + r"(?:issue|PR|pull request)\b(?!\s+(?:card|list|row|chip|picker|tracker)\b)",
+    re.IGNORECASE)
+
+
+def github_answer(text: str) -> Optional[str]:
+    """Why `text` sends the owner to GitHub to answer, or None."""
+    m = _GITHUB_ANSWER.search(text or "")
+    if m:
+        return (f"sends the owner to GitHub to answer ({m.group(0)!r}); ask him to answer on the Board, "
+                "and the chief or the CLI writes any issue comment")
+    return None
 
 
 def refers_elsewhere(text: str) -> Optional[str]:
@@ -69,11 +91,11 @@ def machine_path(text: str) -> Optional[str]:
 
 def try_problem(text: str) -> Optional[str]:
     """Why a `try` text cannot be posted, or None."""
-    return refers_elsewhere(text) or machine_path(text)
+    return github_answer(text) or refers_elsewhere(text) or machine_path(text)
 
 
 def _run_problem(where: str, text: str) -> Optional[str]:
-    problem = block.vague_text(text) or refers_elsewhere(text) or machine_path(text)
+    problem = block.vague_text(text) or github_answer(text) or refers_elsewhere(text) or machine_path(text)
     if problem:
         return problem
     hole = _PLACEHOLDER.search(text.replace(ROOT, ""))

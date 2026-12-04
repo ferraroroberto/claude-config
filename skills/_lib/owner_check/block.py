@@ -17,7 +17,9 @@ MARKER = "<!-- owner-check v1 -->"
 VALIDATE_AFTER = "validate-after"
 BEFORE_START = "before-start"
 CLEARED = "cleared"
-KINDS = (VALIDATE_AFTER, BEFORE_START, CLEARED)
+# The owner's Board note on a still-pending item: it stands beside the open note, never replaces it.
+NOTE = "note"
+KINDS = (VALIDATE_AFTER, BEFORE_START, CLEARED, NOTE)
 
 # The label that keeps an item on the Board, per open kind.
 LABELS: Dict[str, str] = {VALIDATE_AFTER: "needs-validation", BEFORE_START: "needs-owner"}
@@ -29,6 +31,7 @@ _TITLES = {
     VALIDATE_AFTER: "Owner check: validate after",
     BEFORE_START: "Owner check: before start",
     CLEARED: "Owner check: cleared",
+    NOTE: "Owner check: Board note",
 }
 FIELDS = ("kind", "ends", "reason", "try", "run", "expect", "proof", "related", "since", "answer")
 _LINE = re.compile(r"^- (" + "|".join(FIELDS) + r"): ?(.*)$")

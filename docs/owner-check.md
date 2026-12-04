@@ -4,6 +4,10 @@ Some work needs Roberto: after it ships, he has to try it as a user, or before i
 
 Self-verification comes first. Before calling anything unprovable, a lane runs every deterministic proof it has: the gate, the original repro re-run, a screenshot baseline or visual proof, rendered geometry, and an API probe. A criterion those can show is ticked with its evidence, never sent to Roberto. Owner validation covers only what no session can do, named per criterion with one owner-only class (see [Owner-only gaps](#owner-only-gaps)). A new page or view is browser-provable, so it never needs him: the lane proves it with a fresh visual proof. A criterion that only a later scheduled run can show is the chief's to read, never the owner's.
 
+## Answered on the Board
+
+Roberto answers every owner step on the Board and nowhere else. A step never sends him to GitHub to answer; when the issue needs a comment, the CLI writes it (`clear` for a final answer, `note` for a pending one), run by the Board or the chief. A GitHub page is part of a step only when the step itself happens there, such as reviewing a rendered pull request or changing a repository setting.
+
 ## Owner-only gaps
 
 Before declaring any gap, a lane uses every proof tool the fleet has:
@@ -84,7 +88,7 @@ Each state change posts one comment. For each kind, the newest valid block of th
 
 | Field | Rule |
 | --- | --- |
-| `kind` | `validate-after`, `before-start` or `cleared`. Required. |
+| `kind` | `validate-after`, `before-start`, `cleared` or `note`. Required. A `note` block carries a pending Board answer: it stands beside the open note and ends nothing. |
 | `ends` | The one kind a `cleared` block ends, written when the other kind's note may still stand. Without it the block ends every note. |
 | `reason` | Why it needs Roberto: the rule's reasons, joined with `; `. |
 | `try` | What to do and why, in a sentence: where to go, what to press. |
@@ -93,7 +97,7 @@ Each state change posts one comment. For each kind, the newest valid block of th
 | `proof` | Comma-separated links: the PR first, then any private artifact or proof page. |
 | `related` | Other issues of the same piece of work (back-fill only). |
 | `since` | UTC date the state began. |
-| `answer` | Roberto's Board answer (`cleared` blocks only). |
+| `answer` | Roberto's Board answer (`cleared` and `note` blocks). |
 
 Every value is one line; only `run` repeats. Empty fields are left out. A block without `run` and `expect` is still read, with both empty. Repos are public, so a block never carries a screenshot, a real path or personal content. A command names the fleet root as `<root>` (`<root>\app-launcher\tray.bat`) and the user profile as `%USERPROFILE%`, never a literal machine path. Proof links point to private artifacts or the PR, and a private repo's block uses generic wording.
 
@@ -109,7 +113,7 @@ The owner copies, runs and answers, without opening the issue. Each `--run` is `
 | `phone` | a URL, or the app and screen on the phone |
 | `screen` | the screen or control of a desktop app or device |
 
-A step with no command (a signup, a device check) states the exact URL or screen. A command that needs a folder carries its own `cd` line or a full path. Never a value from config or a secret: name the setting. A command that does not exist is never invented; the item stays without one and is reported.
+A step with no command (a signup, a device check) states the exact URL or screen. A decision states the options in `--try` and names the Board as the screen: `screen: Board, Waiting for start, this item: answer with …`. A command that needs a folder carries its own `cd` line or a full path. Never a value from config or a secret: name the setting. A command that does not exist is never invented; the item stays without one and is reported.
 
 `skills/_lib/owner_check/step.py` refuses (exit 2), before any write:
 
@@ -118,6 +122,7 @@ A step with no command (a signup, a device check) states the exact URL or screen
 - text that sends him elsewhere ("the documented command", "see the issue", "follow the .md file", "as described"), in `--run`, `--expect` or `--try`
 - a `<placeholder>` other than `<root>`, or an ellipsis, in a `--run`
 - a drive-letter path (`X:\` or `X:/`) in `--run`, `--expect` or `--try`
+- in `--run` or `--try`, a step that sends him to GitHub to answer: a GitHub issue URL, `gh issue comment` or `gh pr comment`, or an order to comment, reply, post or paste on an issue or PR (a noun, or a sentence that routes the answer through the Board, is not one). `amend` refuses to keep such a `try`, and `repair` never quotes one
 - a sentence where a command belongs, a `browser` step with no URL, a one-word screen
 - what looks like a secret value
 - an `--expect` that only says it works
@@ -140,7 +145,7 @@ Words are matched in the title only. Issue bodies quote phone viewports, network
 
 ## Where it runs
 
-Every `<repo>#<N>` argument (`gate`, `finish`, `mark`, `clear`) also takes the owner-qualified `<owner>/<repo>#<N>` that `gh` prints. The owner must be the fleet owner; any other owner, or any other shape, is refused with an error naming both accepted forms.
+Every `<repo>#<N>` argument (`gate`, `finish`, `mark`, `note`, `clear`) also takes the owner-qualified `<owner>/<repo>#<N>` that `gh` prints. The owner must be the fleet owner; any other owner, or any other shape, is refused with an error naming both accepted forms.
 
 `finish` reads `--pr <N>` in the issue's repo. A PR that shipped the issue from another repo is passed as `--pr <repo>#<N>`: its files, body and proof link come from there, while the label and block stay on the issue. `reclassify` reads each diff from the repo in the proof link. `repair` quotes only PRs in the issue's own repo, since another repo may be private.
 
@@ -154,7 +159,8 @@ Every `<repo>#<N>` argument (`gate`, `finish`, `mark`, `clear`) also takes the o
 | Chief, parking | `owner_check mark <repo>#<N> --kind before-start --reason "…" --try "…" --run "…" --expect "…"` | Owner-blocked work gets the label first; `plan set --status parked --kind owner` then records it and is refused without the label. The `--try` text must name the exact owner action, where to do it and which answer unblocks the work, so the Board question answers cold; an empty, placeholder or under-six-word action is refused (exit 2). A block that is really an agent's decision goes to the chief, never the owner. |
 | Adding the step to an open note | `owner_check amend <repo>#<N> [--kind validate-after\|before-start] --run "…" --expect "…" [--try "…"]` | Posts the note again with the step; `reason`, `proof`, `related` and `since` stay, so the item keeps its place. The issue's owner label picks the note: with one label it is the standing note of that kind; with both, `--kind` is required and the command is refused without it. Refused when the chosen kind has no label or no standing note. |
 | Any write of a label | `github.mark`, behind `finish` and `mark` | The block is posted first and the label applied second, so a failure between the two never leaves a label with no note. `mark` refuses (exit 2) an empty `--reason` or `--try`, or no [exact step](#the-exact-step). A label put on by hand has no write path to guard; `owner_check repair` finds it (see [Repairing a label with no note](#repairing-a-label-with-no-note)). |
-| Board answer | `owner_check clear <repo>#<N> --answer "…"` | Removes every owner label the issue carries and posts a `cleared` block with the answer. For each of those kinds, every other issue in the same repo labelled for it, whose note of that kind carries the same `try`, `run` and `expect` as this issue's note of that kind, loses that label too (`MERGED_CLEARED with=… also=…`), since `list` showed them as one line. |
+| Pending Board answer with a note | `owner_check note <repo>#<N> --answer "…"` | Posts a `note` block with the answer. Every label and the standing note stay, so the item is still open. Refused (exit 2) with an empty answer or no owner label on the issue. |
+| Final Board answer | `owner_check clear <repo>#<N> --answer "…"` | Removes every owner label the issue carries and posts a `cleared` block with the answer. For each of those kinds, every other issue in the same repo labelled for it, whose note of that kind carries the same `try`, `run` and `expect` as this issue's note of that kind, loses that label too (`MERGED_CLEARED with=… also=…`), since `list` showed them as one line. |
 
 `--verified yes` means the original repro or acceptance re-ran and passed in this session. Pass `scheduled` when everything did except a criterion that only a later scheduled run can show: it adds no reason and prints `SCHEDULED_READ=chief`, the chief reading that run. Pass `no` only for a criterion the deterministic proofs cannot show, with one `--gap <class>:<criterion>` per such criterion; each becomes its own reason. A generic "could not verify" names nothing Roberto can act on, so `no` without a gap, and a missing `--verified`, are refused.
 
@@ -166,9 +172,9 @@ Run every command as `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Use
 | --- | --- | --- | --- | --- |
 | `classify`, `finish` | none | required (`APPLIED=yes` or `already`) | refused (`finish`): no `--verified`, `no` without a valid `--gap`, an unproven new page or view, or required with no `--try` | unknown |
 | `gate` | clear | blocked | | unknown |
-| `mark`, `amend`, `clear`, `ensure-labels`, `backfill`, `reclassify`, `repair`, `list` | every write or read landed | | refused (`mark`, `amend`): a vague or missing field, or (`amend`) no open note, or two labels and no `--kind` | something did not land (`list`: a repo unread, or a repair GitHub did not answer), or (`repair`) a note could not be built; named on its own line |
+| `mark`, `amend`, `note`, `clear`, `ensure-labels`, `backfill`, `reclassify`, `repair`, `list` | every write or read landed | | refused (`mark`, `amend`, `note`): a vague or missing field, or (`amend`) no open note, or two labels and no `--kind`, or (`note`) no owner label | something did not land (`list`: a repo unread, or a repair GitHub did not answer), or (`repair`) a note could not be built; named on its own line |
 
-Each command prints `KEY=value` lines (`OWNER_CHECK=`, `OWNER_GATE=`, `REASON=`, `TRY=`, `RUN=`, `EXPECT=`, `ASK=`, `MARKED=`, `AMENDED=`, `CLEARED=`, `UNKNOWN=`).
+Each command prints `KEY=value` lines (`OWNER_CHECK=`, `OWNER_GATE=`, `REASON=`, `TRY=`, `RUN=`, `EXPECT=`, `ASK=`, `MARKED=`, `AMENDED=`, `NOTED=`, `CLEARED=`, `UNKNOWN=`).
 
 ## Readers
 
