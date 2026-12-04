@@ -9,14 +9,16 @@ sub-agents to mine for insight.
 
 It does NOT narrate — that's the orchestrator's scatter-gather over Sonnet
 sub-agents (see SKILL.md). It reads **no source code**, only the GitHub work
-stream. Stdlib + `gh` only.
+stream. Stdlib + `gh` only. Whether what shipped is used is usage_outcome.py's private
+job; this module only hands it the window's feature PRs (features.json).
 
 Subcommands:
 
   gather   --since YYYY-MM-DD (optional; else ledger last-run-at; else 7 days)
            Writes <out-dir>/stats.md, <out-dir>/bucket-<slug>.md per non-empty
-           bucket, and <out-dir>/prior-horizon.md; prints a parseable manifest
-           (SINCE / OUT_DIR / STATS_FILE / TOTALS / one BUCKET= line per bucket)
+           bucket, <out-dir>/prior-horizon.md and <out-dir>/features.json; prints
+           a parseable manifest (SINCE / OUT_DIR / STATS_FILE / FEATURES_FILE /
+           TOTALS / one BUCKET= line per bucket)
            the orchestrator dispatches sub-agents from.
 
   assemble-ledger --repo OWNER/NAME --horizon-file F --discoveries-file F --out F
@@ -337,7 +339,8 @@ def gather_repo(owner: str, repo: str, since: str) -> tuple[list[dict], list[dic
             continue
         prs.append({"repo": repo, "number": p["number"], "title": p.get("title", ""),
                     "additions": p.get("additions"), "deletions": p.get("deletions"),
-                    "url": p.get("url"), "bucket": pr_bucket(p.get("title", ""))})
+                    "url": p.get("url"), "merged_at": p.get("mergedAt"),
+                    "bucket": pr_bucket(p.get("title", ""))})
     issues = []
     for i in issues_raw:
         if (i.get("closedAt") or "")[:10] < since:
@@ -369,6 +372,15 @@ def write_bucket_files(out_dir: Path, prs: list[dict], issues: list[dict]) -> li
         runtime_files.save_text(path, "\n".join(lines) + "\n", encoding="utf-8")
         manifest.append((bucket, slug, len(bp), len(bi), path))
     return manifest
+
+
+def write_features_file(out_dir: Path, prs: list[dict]) -> Path:
+    """The window's feature PRs, the input of usage_outcome.py's private report."""
+    path = out_dir / "features.json"
+    features = [{key: p.get(key) for key in ("repo", "number", "title", "url", "merged_at")}
+                for p in prs if p["bucket"] == BUCKETS[0]]
+    runtime_files.save_text(path, json.dumps(features, indent=2) + "\n", encoding="utf-8")
+    return path
 
 
 def read_ledger_body(repo: str, *, required: bool = False) -> str:
@@ -431,12 +443,14 @@ def cmd_gather(args) -> int:
         encoding="utf-8")
 
     manifest = write_bucket_files(out_dir, all_prs, all_issues)
+    features_file = write_features_file(out_dir, all_prs)
 
     t = stats["total"]
     print(f"SINCE={since}")
     print(f"SINCE_SOURCE={source}")
     print(f"OUT_DIR={out_dir}")
     print(f"STATS_FILE={stats_file}")
+    print(f"FEATURES_FILE={features_file}")
     print(f"PRIOR_HORIZON_FILE={out_dir / 'prior-horizon.md'}")
     print(f"TOTALS=PRs={t['prs']} issues={t['issues']} add={t['add']} del={t['del']} repos={len(repos)} failed_repos={len(failed_repos)}")
     if failed_repos:

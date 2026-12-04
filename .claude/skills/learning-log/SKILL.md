@@ -9,7 +9,7 @@ description: Weekly learning log + forward horizon + productivity stats distille
 
 **Goal:** surface the learning journey and productivity shape hidden inside individual PRs/issues. Weekly: read every merged PR and closed issue across the `ferraroroberto` fleet since the last run, then (a) compute **exact productivity tables** (PRs / issues / LOC, by project and by work-type) and (b) fan out **one easy-tier sub-agent per work-type bucket** to *extract insights* (patterns, recurring root-causes, decisions, durable lessons). Aggregate into a themed log, **grade last week's horizon**, and set the next one.
 
-**Journey + productivity lens only.** Reads **no source code** (that's `/audit-fleet`); does not regenerate the architecture PNG (that's `/system-map` — only cross-links it); is not coding-agent usage metrics (that's `/insights-weekly`). Only input is GitHub: merged PRs + closed issues.
+**Journey + productivity lens only.** No model reads source code (that's `/audit-fleet`); does not regenerate the architecture PNG (that's `/system-map` — only cross-links it); is not coding-agent usage metrics (that's `/insights-weekly`). The digest's only input is GitHub: merged PRs + closed issues. Whether what shipped gets used is a separate private report (step 4b), built by Python alone.
 
 **Scatter-gather, like `/audit-fleet`.** Deterministic Python (`gather.py`) does the GitHub gather + exact stats + per-bucket partition; the orchestrator fans out **easy-tier** sub-agents (one per bucket), each returning a **fixed format**. The orchestrator never reads source; it weaves the bucket insights, grades the horizon, assembles the digest.
 
@@ -22,10 +22,11 @@ description: Weekly learning log + forward horizon + productivity stats distille
 
 - **Run from the `fleet-config` repo root** (`E:/automation/fleet-config`) so helper paths resolve.
 - **Public repos only.** The digest and its stats are published in a public ledger issue, so `gather.py` lists with `--visibility public` — private-repo activity (and even repo names) is never gathered, counted, or narrated. A sub-agent must never cite a `repo#N` outside the public set it was handed.
-- **Read-only on GitHub except three writes:** the `kind=learning` ledger issue (upsert), the weekly comment on it, and the Telegram ping. Step 3b adds local writes only: one chief-mailbox event and the machine-local proposals ledger, through `chief_ops.py proposals`. Never edits source, commits, pushes, or restarts.
+- **Read-only on GitHub except three writes:** the `kind=learning` ledger issue (upsert), the weekly comment on it, and the Telegram ping. Step 3b adds local writes only: one chief-mailbox event and the machine-local proposals ledger, through `chief_ops.py proposals`. Step 4b adds the machine-local usage report and its Telegram message. Never edits source, commits, pushes, or restarts.
 - **Stats are deterministic — never let the model invent numbers.** Every count and LOC figure comes from `gather.py` (Python over `gh` JSON), pasted verbatim. Sub-agents narrate *insight*, not statistics.
 - **Sub-agents are Sonnet, fan out freely** (exempt from the 3-Opus cap). One per non-empty bucket. READ-ONLY analysts — file nothing, change no state.
 - **Degrade gracefully, never block** (unattended). A bucket sub-agent that errors is recorded as such and skipped; the run still produces a log. A quiet week (no PRs/issues) still records the run so the ledger keeps cadence.
+- **Usage data is private.** Only `usage_outcome.py` reads it. Never open or quote its report, and never hand it to a sub-agent: nothing from it, not even used / not used, goes into the digest, a proposal, an issue, a comment or a commit.
 - **No AI attribution; no hard-wrapped paragraphs** (global `CLAUDE.md`).
 
 ## Steps
@@ -41,6 +42,7 @@ Lists every fleet repo (`gh repo list`), reads each repo's merged PRs + closed i
 
 - `SINCE=` / `TOTALS=` — window start and grand totals. `FAILED_REPOS=<names>` (with `failed_repos=N` in `TOTALS=`) lists repos whose `gh` reads failed: they are not counted as zero, and `stats.md` carries an "Incomplete" note — say so in the digest. A failed repo *enumeration* exits non-zero with nothing published.
 - `STATS_FILE=` — the productivity tables (paste verbatim into the digest).
+- `FEATURES_FILE=` — the window's feature PRs, step 4b's input.
 - `PRIOR_HORIZON_FILE=` — last week's horizon (grade against it).
 - `OUT_DIR=` and one `BUCKET=<slug>|<name>|prs=N|issues=M|file=<path>` per non-empty bucket — dispatch one sub-agent per line.
 
@@ -103,11 +105,23 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
   --kind learning --label audit-meta --title "learning log — fleet" --body-file <OUT_DIR>/ledger-body.md
 ```
 
-Capture `LEDGER_URL`. Post the digest as a comment (the running week-by-week log):
+Capture `LEDGER_URL`. Write the digest to `<OUT_DIR>/digest.md` and post it as a comment (the running week-by-week log):
 
 ```
-COMMENT_URL=$(gh issue comment "<LEDGER_URL>" --repo ferraroroberto/fleet-config --body-file <digest file>)
+COMMENT_URL=$(gh issue comment "<LEDGER_URL>" --repo ferraroroberto/fleet-config --body-file <OUT_DIR>/digest.md)
 ```
+
+### 4b. Private "Shipped and used" report
+
+Run in the foreground, after the digest is posted:
+
+```
+.venv/Scripts/python.exe .claude/skills/learning-log/usage_outcome.py --features <OUT_DIR>/features.json --digest <OUT_DIR>/digest.md
+```
+
+For each feature PR that touched a web app's UI, it counts the taps and sheet opens of the `data-track` / `data-track-view` ids the PR added, from that app's local usage log since the merge: **used**, **not used yet**, or **unknown** with its reason (no new tracked control, diff or log unreadable, nothing logged since the merge, only events of unrecorded origin). A log that records who acted counts the owner's events only. Emulated phones and tablets (Windows) are ignored everywhere, and an app in `UNTRUSTED_LOGS` reads unknown. It writes the digest plus that section to `learning-log/<date>/report.md` under the hooks state folder and sends the section to the activity-log chat. `--no-send` writes the report alone.
+
+It prints only `USAGE_REPORT=<path>` and `USAGE_TELEGRAM=sent|failed|skipped`. Copy both into the Report; a non-zero exit is reported as `USAGE_REPORT=not written` and the run carries on.
 
 ### 5. Telegram completion ping
 
@@ -122,7 +136,7 @@ Keep the summary **pure ASCII**, separating its parts with `|` — the hook rend
 
 ### 6. Report
 
-A few lines: window, grand totals, buckets analysed (+ any agent that errored), ledger + comment URLs, Telegram result, and the proposals outcome (the `PROPOSALS=` line or the published count).
+A few lines: window, grand totals, buckets analysed (+ any agent that errored), ledger + comment URLs, Telegram result, the `USAGE_` lines, and the proposals outcome (the `PROPOSALS=` line or the published count).
 
 ## Notes
 
