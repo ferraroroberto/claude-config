@@ -42,6 +42,7 @@ flowchart LR
     minecraft_bedrock_bot["⛏️ minecraft-bedrock-bot"]
     oracle_to_gcp["☁️ Oracle to GCP"]
     algo_trading["📈 algo-trading"]
+    life_os_private["🔒 life-os-private"]
   end
   subgraph targets["Referenced"]
     t_stream_deck["Stream Deck"]
@@ -109,3 +110,4 @@ flowchart LR
   automation -.-> fleet_config
   minecraft_bedrock_bot -.-> local_llm_hub
   oracle_to_gcp -.-> local_llm_hub
+  life_os_private -.-> life_os

@@ -366,6 +366,12 @@ window.CONFIG = {
         "_recap",
         "_shared",
         "_template",
+        "writing-style"
+      ]
+    },
+    {
+      "repo": "life-os-private",
+      "items": [
         "alt-text",
         "finance",
         "geek-out",
@@ -383,8 +389,7 @@ window.CONFIG = {
         "slides",
         "sparring-private",
         "sparring-work",
-        "visual-muse",
-        "writing-style"
+        "visual-muse"
       ]
     },
     {
@@ -673,9 +678,9 @@ window.CONFIG = {
     }
   ],
   "coverage": {
-    "total": 31,
-    "claude_md": "30/31",
-    "fleet_toml": "31/31"
+    "total": 32,
+    "claude_md": "31/32",
+    "fleet_toml": "32/32"
   },
   "principles": [
     [

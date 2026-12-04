@@ -44,7 +44,7 @@ window.FLEET = {
     {"ic": "🎤", "nm": "facilitation-suite", "port": ":8449", "ds": "<b>facilitation-suite</b> — live workshop app: stage, cockpit, Zoom chat, live copilot.", "chips": ["public: cloudflared quiz.example.com → :8451 /play", "this PC: http://127.0.0.1:8456 (loopback)"], "deps": [{"repo": "local-llm-hub"}]},
     {"ic": "💶", "nm": "family-accounting", "ds": "Shared household-expense tracker."},
     {"ic": "🎓", "nm": "vibe-coding-workshop", "ds": "Python workshop + exercises."},
-    {"ic": "🌱", "nm": "life-os", "ds": "Personal productivity skills with a document-archive engine, Outlook email and Google Calendar", "tag": ["via", "launcher"], "deps": [{"repo": "app-launcher"}, {"repo": "local-llm-hub"}, {"repo": "folder-explorer"}, {"repo": "fleet-config"}], "owns": ["personal productivity skills", "document archive engine", "Outlook email tooling", "Google Calendar helper"], "not_owns": ["task list", "session hosting", "LLM routing", "hooks"]},
+    {"ic": "🌱", "nm": "life-os", "ds": "Skill engine with a document-archive engine, Outlook email and Google Calendar", "tag": ["via", "launcher"], "deps": [{"repo": "app-launcher"}, {"repo": "local-llm-hub"}, {"repo": "folder-explorer"}, {"repo": "fleet-config"}], "owns": ["skill engine", "skill pack loader", "document archive engine", "Outlook email tooling", "Google Calendar helper"], "not_owns": ["personal skills", "task list", "session hosting", "LLM routing", "hooks"]},
     {"ic": "🌡️", "nm": "home-automation", "port": 8447, "ds": "Home automation: AC, solar, per-circuit energy, alarm, network health, Home Assistant, Tesla.", "chips": ["FastAPI", "PWA", "MELCloud", "Modbus", "FusionSolar", "Athom", "Tuya", "HA", "Tesla", "Telegram"], "deps": [{"repo": "local-llm-hub"}, {"repo": "project-scaffolding"}, {"repo": "voice-transcriber"}]},
     {"ic": "📊", "nm": "github-copilot-usage", "port": ":8377", "ds": "Local GitHub Copilot usage dashboard: credits, models and sessions from Copilot's own logs."},
     {"ic": "🗂️", "nm": "folder-explorer", "port": ":8453", "ds": "Disk-space explorer with folder tree, largest files, file types, and folder and mail search.", "deps": [{"repo": "project-scaffolding"}]},
@@ -60,7 +60,8 @@ window.FLEET = {
     {"ic": "🤖", "nm": "automation", "ds": "Python automation grab-bag.", "deps": [{"repo": "fleet-config"}]},
     {"ic": "⛏️", "nm": "minecraft-bedrock-bot", "ds": "Headless Bedrock Realm bot driven by an LLM decision loop on the hub.", "tag": ["→", "Minecraft Realm"], "deps": [{"repo": "local-llm-hub"}]},
     {"ic": "☁️", "nm": "Oracle to GCP", "repo": "oracle-to-gcp", "ds": "Oracle SQL → BigQuery translator prototype with mock validation.", "deps": [{"repo": "local-llm-hub"}]},
-    {"ic": "📈", "nm": "algo-trading", "ds": "Rule-based FX trading on major pairs: backtest → paper → live.", "tag": ["→", "IBKR"]}
+    {"ic": "📈", "nm": "algo-trading", "ds": "Rule-based FX trading on major pairs: backtest → paper → live.", "tag": ["→", "IBKR"]},
+    {"ic": "🔒", "nm": "life-os-private", "ds": "Personal skill pack for the life-os engine: the household skills", "deps": [{"repo": "life-os"}], "owns": ["personal skills", "skill identity"], "not_owns": ["skill engine", "document archive engine", "Outlook email tooling", "hooks"]}
   ],
   "external": [
     {"ic": "💬", "nm": "Telegram", "fr": "from app-launcher (orchestration)"},
