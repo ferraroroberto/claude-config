@@ -34,8 +34,10 @@ tmp/
 .tmp-*
 
 # Claude Code's account skill sync (anthropic-skills:*) writes to
-# ~/.claude/skills/synced/, which the install junction maps onto skills/ here.
+# ~/.claude/skills/synced/, which the install junction maps onto skills/ here;
+# the same sync parks replaced skills in ~/.claude/skills/.trash/.
 skills/synced/
+skills/.trash/
 
 # Python
 __pycache__/
