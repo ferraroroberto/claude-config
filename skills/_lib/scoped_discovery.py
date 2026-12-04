@@ -28,6 +28,8 @@ MANIFEST = ".fleet-config-discovery.json"
 OWNER = "fleet-config/scoped-discovery-v1"
 ROOTS = (".claude", ".agents")
 EXCLUDED = {"node_modules", "conversations", "memory", "logs", "dist", "build"}
+# Root file marking a skill pack; the pack linker (`pack.py`) owns the links into it.
+PACK_MARKER = "skill-pack.toml"
 
 
 def is_link(path: Path) -> bool:
@@ -38,6 +40,18 @@ def is_link(path: Path) -> bool:
 def present(path: Path) -> bool:
     """Include dangling links in collision checks."""
     return path.exists() or is_link(path)
+
+
+def pack_of(repo: Path, entry: Path) -> Optional[Path]:
+    """The pack behind `<repo>/<root>/skills/<name>`, when that entry is a route `pack.py` owns."""
+    if entry.parents[2] != repo or entry.parent.parent.name not in ROOTS or not is_link(entry):
+        return None
+    target = entry.resolve()
+    if (target.name != entry.name or target.parent.name != "skills" or target.parent.parent.name != ".claude"
+            or target.is_relative_to(repo) or not (target / "SKILL.md").is_file()):
+        return None
+    pack = target.parents[2]
+    return pack if (pack / PACK_MARKER).is_file() else None
 
 
 @dataclass(frozen=True)
@@ -96,6 +110,16 @@ def scopes_in(repo: Path) -> list[Path]:
     return scopes
 
 
+def _owned_form(content: bytes, block: str) -> Optional[bytes]:
+    """The owned exclude block as it sits on disk, only when it is there exactly once.
+
+    The pack linker also writes info/exclude and rewrites the whole file with
+    CRLF on Windows, so both line endings count as the same unchanged block.
+    """
+    found = [form for form in (block.encode(), block.replace("\n", "\r\n").encode()) if form in content]
+    return found[0] if len(found) == 1 and content.count(found[0]) == 1 else None
+
+
 def load_manifest(repo: Path) -> dict:
     """Refuse corrupt/foreign state instead of claiming unknown links."""
     path = manifest_path(repo)
@@ -123,7 +147,7 @@ def load_manifest(repo: Path) -> dict:
             raise ValueError("invalid owned exclude block")
         result = run_git(["-C", str(repo), "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], check=True)
         exclude = Path(result.stdout.strip())
-        if is_link(exclude) or not exclude.is_file() or exclude.read_bytes().count(block.encode()) != 1:
+        if is_link(exclude) or not exclude.is_file() or _owned_form(exclude.read_bytes(), block) is None:
             raise ValueError(f"owned Git exclude block changed; preserve and inspect: {exclude}")
     return data
 
@@ -175,12 +199,16 @@ def _save(repo: Path, manifest: dict) -> None:
             end = f"# {OWNER} {identity} END\n"
             if old and (not old.startswith(begin) or not old.endswith(end)):
                 raise ValueError("invalid owned exclude block")
-            if (old and content.count(old.encode()) != 1) or (not old and begin.encode() in content):
+            found = _owned_form(content, old) if old else None
+            if (old and found is None) or (not old and begin.strip().encode() in content):
                 raise ValueError(f"owned Git exclude block changed; preserve and inspect: {exclude}")
             patterns = ["/" + re.sub(r"([\\*?\[\]!#])", r"\\\1", key) + "/\n"
                         for key in sorted(manifest["links"])]
             new = begin + "".join(patterns) + end if patterns else ""
-            updated = content.replace(old.encode(), new.encode(), 1) if old else content + new.encode()
+            written = new.encode()
+            if found and b"\r\n" in found:
+                written = written.replace(b"\n", b"\r\n")
+            updated = content.replace(found, written, 1) if found else content + written
             # Record ownership before the metadata write; interruption leaves an
             # explicit mismatch, never an unowned block silently left behind.
             manifest.update(exclude_id=identity, exclude_block=new)
@@ -245,6 +273,9 @@ def _uninstall(repo: Path, manifest: dict, report: _Rows) -> dict:
         elif not present(target):
             del manifest["links"][key]
             report("absent", target, "already removed")
+        elif pack_of(repo, target):
+            del manifest["links"][key]
+            report("linked", target, "pack route owned by pack.py; link kept, ownership record dropped")
         elif not is_link(target) or str(target.resolve()) != source:
             report("collision", target, "entry changed; retained entry and ownership record")
         else:
@@ -262,7 +293,11 @@ def _reconcile_removed_sources(repo: Path, action: str, manifest: dict, report: 
     """Source removal/move is reconciled only for unchanged, manifest-owned links."""
     for key, source in list(manifest["links"].items()):
         target = repo / key
-        if not _safe_parent(repo, target) or (present(target) and (not is_link(target) or str(target.resolve()) != source)):
+        if _safe_parent(repo, target) and pack_of(repo, target):
+            # pack.py took over a route this tool once made: forget it, keep the link.
+            if action == "install":
+                del manifest["links"][key]
+        elif not _safe_parent(repo, target) or (present(target) and (not is_link(target) or str(target.resolve()) != source)):
             report("collision", target, "owned entry changed; preserve it and resolve manually")
         elif not (Path(source) / "SKILL.md").is_file():
             if action == "install":
@@ -272,6 +307,18 @@ def _reconcile_removed_sources(repo: Path, action: str, manifest: dict, report: 
                 report("removed", target, "maintained source was removed")
             else:
                 report("missing-source", target, source)
+
+
+def _report_pack_routes(repo: Path, routes: list[Skill], pack: Path, report: _Rows) -> None:
+    """Report a pack skill's routes as they are; this tool never creates, replaces or removes one."""
+    for route in routes:
+        report("linked", route.path, f"pack route owned by pack.py: {pack}")
+    for root in sorted(set(ROOTS) - {route.path.parent.parent.name for route in routes}):
+        target = repo / root / "skills" / routes[0].path.name
+        if present(target):
+            report("collision", target, "occupied entry beside a pack route; preserve it and resolve manually")
+        else:
+            report("pack-missing", target, f"no route here; pack.py link owns it: {pack}")
 
 
 def reconcile(repo: Path, action: str, home: Optional[Path] = None) -> dict:
@@ -314,7 +361,11 @@ def reconcile(repo: Path, action: str, home: Optional[Path] = None) -> dict:
                 report("collision", skill.path, "same source already visible in an ancestor/user scope; remove the redundant route explicitly")
                 continue
             if not source.is_relative_to(repo.resolve()):
-                report("collision", skill.path, "project source resolves outside this checkout; no primary/private links in worktrees")
+                packs = [pack_of(repo, route.path) for route in routes]
+                if all(packs):
+                    _report_pack_routes(repo, routes, packs[0], report)
+                else:
+                    report("collision", skill.path, "project source resolves outside this checkout; no primary/private links in worktrees")
                 continue
             for root in ROOTS:
                 existing = [s for s in routes if s.path.parent.parent.name == root]

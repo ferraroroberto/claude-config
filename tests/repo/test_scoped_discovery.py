@@ -16,6 +16,16 @@ sys.path.insert(0, str(REPO / "skills/_lib"))
 import scoped_discovery as sd
 
 
+def junction(source: Path, target: Path) -> None:
+    """A fixture link made in-process: only the tool's own installs are worth a process spawn."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(source), str(target))
+    else:
+        target.symlink_to(source, target_is_directory=True)
+
+
 class ScopedDiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="fleet-discovery-test-")
@@ -75,7 +85,7 @@ class ScopedDiscoveryTests(unittest.TestCase):
         self.skill(self.repo / ".agents/skills/_private", "hidden")
         self.skill(self.repo / ".agents/skills/_lib", "helper")
         existing = self.repo / ".claude/skills/inverse"
-        sd._link(source, existing)
+        junction(source, existing)
         self.assertEqual(self.run_action()["state"], "ok")
         self.assertFalse(sd.manifest_path(self.repo).exists())
         self.run_action("uninstall")
@@ -115,11 +125,11 @@ class ScopedDiscoveryTests(unittest.TestCase):
         link = self.repo / ".agents/skills/check"
         sd._unlink(link)
         replacement = self.skill(self.repo / ".claude/skills/other", "other")
-        sd._link(replacement, link)
+        junction(replacement, link)
         self.assertEqual(self.run_action("uninstall")["state"], "blocked")
         self.assertEqual(link.resolve(), replacement.resolve())
         sd._unlink(link)
-        sd._link(source, link)
+        junction(source, link)
         shutil.rmtree(source)
         self.assertEqual(self.run_action("diagnose")["state"], "blocked")
         self.assertEqual(self.run_action()["state"], "ok")
@@ -134,7 +144,7 @@ class ScopedDiscoveryTests(unittest.TestCase):
         owned.parent.rmdir()
         elsewhere = self.base / "elsewhere"
         elsewhere.mkdir()
-        sd._link(elsewhere, owned.parent)
+        junction(elsewhere, owned.parent)
         self.assertEqual(self.run_action("uninstall")["state"], "blocked")
         self.assertTrue(sd.is_link(owned.parent))
         sd.manifest_path(self.repo).write_text('{"owner":"someone else","links":{}}')
@@ -153,8 +163,63 @@ class ScopedDiscoveryTests(unittest.TestCase):
         self.assertNotIn("WORKTREE", (source / "SKILL.md").read_text())
         self.run_action("uninstall", wt)
         shutil.rmtree(local)
-        sd._link(source, local)
+        junction(source, local)
         self.assertEqual(self.run_action(repo=wt)["state"], "blocked")
+
+    def pack(self, name="packed"):
+        """A pack beside the checkout: one skill and the root marker `pack.py` looks for."""
+        pack = self.base / "pack"
+        source = self.skill(pack / f".claude/skills/{name}", name)
+        (pack / sd.PACK_MARKER).write_text('name = "fixture"\n', encoding="utf-8")
+        return pack, source
+
+    def test_pack_routes_are_linked_and_never_created_or_removed(self):
+        pack, source = self.pack()
+        claude, agents = (self.repo / root / "skills/packed" for root in sd.ROOTS)
+        junction(source, claude)
+        half = self.run_action()
+        self.assertEqual(half["state"], "ok")
+        self.assertEqual({r["state"] for r in half["rows"]}, {"linked", "pack-missing"})
+        self.assertFalse(sd.present(agents))
+        junction(source, agents)
+        for action in ("diagnose", "install", "uninstall"):
+            result = self.run_action(action)
+            self.assertEqual(result["state"], "ok")
+            self.assertFalse(sd.manifest_path(self.repo).exists())
+            self.assertEqual({claude.resolve(), agents.resolve()}, {source.resolve()})
+        rows = self.run_action("diagnose")["rows"]
+        self.assertEqual([r["state"] for r in rows], ["linked", "linked"])
+        self.assertTrue(all(str(pack.resolve()) in r["detail"] for r in rows))
+        # A record this tool once held for the route is dropped; the link stays.
+        sd.manifest_path(self.repo).write_text(
+            json.dumps({"owner": sd.OWNER, "links": {".agents/skills/packed": str(claude)}}), encoding="utf-8")
+        self.assertEqual(self.run_action("uninstall")["state"], "ok")
+        self.assertFalse(sd.manifest_path(self.repo).exists())
+        self.assertEqual(agents.resolve(), source.resolve())
+        (pack / sd.PACK_MARKER).unlink()
+        unmarked = self.run_action()
+        self.assertEqual(unmarked["state"], "blocked")
+        self.assertEqual({r["state"] for r in unmarked["rows"]}, {"collision"})
+
+    def test_skill_moved_to_a_pack_releases_the_owned_route_after_a_crlf_exclude_rewrite(self):
+        claude = self.skill(self.repo / ".claude/skills/packed", "packed")
+        self.skill(self.repo / ".claude/skills/stays", "stays")
+        self.run_action()
+        agents = self.repo / ".agents/skills/packed"
+        shutil.rmtree(claude)
+        _, source = self.pack()
+        junction(source, claude)
+        exclude = self.repo / ".git/info/exclude"
+        exclude.write_bytes(exclude.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        # Read the record as bytes on disk: `load_manifest` would start git for each look.
+        held = lambda: list(json.loads(sd.manifest_path(self.repo).read_text(encoding="utf-8"))["links"])
+        self.assertEqual(self.run_action("diagnose")["state"], "ok")
+        self.assertIn(".agents/skills/packed", held())
+        self.assertEqual(self.run_action()["state"], "ok")
+        self.assertEqual(held(), [".agents/skills/stays"])
+        self.assertEqual(agents.resolve(), source.resolve())
+        self.assertNotIn(b"/.agents/skills/packed", exclude.read_bytes())
+        self.assertIn(b"/.agents/skills/stays/\r\n", exclude.read_bytes())
 
     def test_unknown_broken_link_and_instruction_only_package(self):
         nested = self.repo / "package"
@@ -162,7 +227,7 @@ class ScopedDiscoveryTests(unittest.TestCase):
         (nested / "CLAUDE.md").write_text("EOF")
         source = self.skill(self.repo / ".claude/skills/check")
         link = self.repo / ".agents/skills/broken"
-        sd._link(source, link)
+        junction(source, link)
         shutil.rmtree(source)
         self.assertEqual(self.run_action("diagnose")["state"], "blocked")
         info = sd.instruction_report(self.repo, self.home)
@@ -234,7 +299,7 @@ class ScopedDiscoveryTests(unittest.TestCase):
         original.mkdir()
         replacement.mkdir()
         target = self.home / ".claude/hooks"
-        sd._link(replacement, target)
+        junction(replacement, target)
         manifest = self.home / "global-manifest.json"
         manifest.write_text(json.dumps({"hooks": {
             "kind": "junction", "source": str(original), "target": str(target)}}))
@@ -286,11 +351,11 @@ class ScopedDiscoveryTests(unittest.TestCase):
         # Both owned links dangle, as they do once a pull deletes the old folders.
         for old in (moved_from, dropped):
             old.mkdir()
-        sd._link(moved_from, repoint)
-        sd._link(dropped, retire)
+        junction(moved_from, repoint)
+        junction(dropped, retire)
         for old in (moved_from, dropped):
             old.rmdir()
-        sd._link(stray, foreign)
+        junction(stray, foreign)
         (self.repo / "hooks").mkdir()
         manifest = self.home / "manifest.json"
         manifest.write_text(json.dumps({
@@ -321,13 +386,13 @@ class ScopedDiscoveryTests(unittest.TestCase):
         root.mkdir()
         for script in ("install.ps1", "uninstall.ps1"):
             shutil.copy2(REPO / script, root / script)
-        sd._link(REPO / "skills", root / "skills")
+        junction(REPO / "skills", root / "skills")
         venv = root / ".venv"
         venv.mkdir()
         cfg = Path(sys.prefix) / "pyvenv.cfg"
         if cfg.is_file():
             shutil.copy2(cfg, venv / "pyvenv.cfg")
-        sd._link(Path(sys.executable).parent, venv / "Scripts")
+        junction(Path(sys.executable).parent, venv / "Scripts")
         return root
 
     @unittest.skipUnless(sys.platform == "win32", "PowerShell entry points are Windows-only")
