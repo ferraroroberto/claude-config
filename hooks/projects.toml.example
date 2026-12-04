@@ -234,6 +234,13 @@ bootstrap_sections = ["Step 1"]
 # The conversation index loads head-only; the audit reads that cap from the file declaring it.
 bootstrap_line_caps = { "{skill}/conversations/index.md" = ".claude/skills/_shared/bootstrap.md" }
 
+[life-os-private]
+cwd_prefix     = "E:/automation/life-os-private"
+# This computer's skill pack for life-os: sessions run from life-os, which links these
+# skills in, so this repo captures nothing itself. Its skills' private context lives
+# under .claude/; the bulk-dir guard must keep it.
+backup_include = [".claude"]
+
 [mass-html-to-markdown]
 cwd_prefix = "E:/automation/mass-html-to-markdown"
 
