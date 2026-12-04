@@ -82,7 +82,7 @@ Each repo describes itself in a `.fleet.toml` file at its root: its layer, an ic
 | 🎤 | `facilitation-suite` | **facilitation-suite** — live workshop app: stage, cockpit, Zoom chat, live copilot. | :8449 |
 | 💶 | `family-accounting` | Shared household-expense tracker. | — |
 | 🎓 | `vibe-coding-workshop` | Python workshop + exercises. | — |
-| 🌱 | `life-os` | Personal productivity skills with a document-archive engine, Outlook email and Google Calendar | — |
+| 🌱 | `life-os` | Skill engine with a document-archive engine, Outlook email and Google Calendar | — |
 | 🌡️ | `home-automation` | Home automation: AC, solar, per-circuit energy, alarm, network health, Home Assistant, Tesla. | :8447 |
 | 📊 | `github-copilot-usage` | Local GitHub Copilot usage dashboard: credits, models and sessions from Copilot's own logs. | :8377 |
 | 🗂️ | `folder-explorer` | Disk-space explorer with folder tree, largest files, file types, and folder and mail search. | :8453 |
@@ -91,7 +91,7 @@ Each repo describes itself in a `.fleet.toml` file at its root: its layer, an ic
 | ✅ | `task-os` | One task list: projects, Inbox capture, calendar, voice add, mail archiving, time tracking. | :8448 |
 | 📈 | `website-analytics` | Local-first GA4, Search Console, crawl, and weekly website-insight dashboard. | — |
 
-### Working apps: pipelines (`layer = "working-pipe"`, 7 repos)
+### Working apps: pipelines (`layer = "working-pipe"`, 8 repos)
 
 | | Repo | What it is | Port |
 |---|---|---|---|
@@ -102,6 +102,7 @@ Each repo describes itself in a `.fleet.toml` file at its root: its layer, an ic
 | ⛏️ | `minecraft-bedrock-bot` | Headless Bedrock Realm bot driven by an LLM decision loop on the hub. | — |
 | ☁️ | `oracle-to-gcp` | Oracle SQL → BigQuery translator prototype with mock validation. | — |
 | 📈 | `algo-trading` | Rule-based FX trading on major pairs: backtest → paper → live. | — |
+| 🔒 | `life-os-private` | Personal skill pack for the life-os engine: the household skills | — |
 
 <!-- fleet-repos:end -->
 
