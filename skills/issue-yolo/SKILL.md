@@ -170,7 +170,7 @@ there is no user-scope `verify` skill.
 Anything outside the change's stated scope — revert that hunk or stop and ask. Watch for: unintended dependency bumps, removed tests, weakened
 assertions, suppressed warnings, silently-broadened exception handlers,
 `.gitignore` edits. Then run the resting check: fleet-config's `skills/_lib/resting_check/check.py .` (its `.venv` Python)
-and answer its four questions ([resting-check](../../docs/skills/resting-check.md));
+and answer its four questions (fleet-config's `docs/skills/resting-check.md`);
 fix each `yes` now, or carry it into the PR's `**Resting check:**` line with why it stays.
 
 **3g. Self-critique pass.** 30 seconds: "what would a senior, perfectionist

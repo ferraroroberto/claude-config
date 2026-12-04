@@ -264,6 +264,7 @@
     "repo_preflight": 1,
     "request_budget_ratchet_gate": 16,
     "restart_outlives_run": 11,
+    "resting_check": 161,
     "retro_adapters": 1,
     "retro_digest": 1,
     "retro_fleet": 1,
