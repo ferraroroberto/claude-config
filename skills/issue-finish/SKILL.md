@@ -205,10 +205,11 @@ upkeep) on this branch. Integration rules:
 ### 3d. Load run (diffs with background or timing code)
 
 Races that pass on this fast box fail on the slower Mac nightly. Re-run the
-touched unit tests once under a CPU burn, deterministically triggered:
+touched unit tests once under a CPU burn, deterministically triggered, with
+the fleet-config venv interpreter the other helpers here use:
 
 ```
-E:/automation/fleet-config/.venv/Scripts/python.exe $HOME/.claude/skills/_lib/load_run/check.py .
+… $HOME/.claude/skills/_lib/load_run/check.py .
 ```
 
 It can take minutes: where the shell tool's limit is shorter, start it in the
