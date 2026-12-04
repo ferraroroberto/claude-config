@@ -255,6 +255,9 @@ in fast mode in the first build note, the entries the issue touches: **new**,
 `data-surface` in the same change; removing one removes both. `none` → the repo
 has no map yet; say nothing more, never invent one.
 
+**Resting check (fast mode).** Before handing back, run fleet-config's `skills/_lib/resting_check/check.py .` (its `.venv` Python) and answer its four
+questions (fleet-config's `docs/skills/resting-check.md`); fix each `yes` or say why it stays.
+
 **Ready-to-validate handoff (fast mode).** When the fast-mode build is done
 and the ball goes back to the user for validation, hand the system **ready to
 validate** — never make the user boot it themselves:

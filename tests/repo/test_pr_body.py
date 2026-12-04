@@ -23,7 +23,8 @@ _h = CheckHarness()
 check = _h.check
 
 DANGER = "**Merge danger:** two-way door · blast radius: local"
-CLEAN = f"## Summary\nDoes a thing.\n\n{DANGER}\n\nCloses #7\n"
+RESTING = "**Resting check:** Q1 no · Q2 no · Q3 no · Q4 no"
+CLEAN = f"## Summary\nDoes a thing.\n\n{DANGER}\n{RESTING}\n\nCloses #7\n"
 DONE = [{"id": 1, "criterion": "The checker refuses each violation", "verdict": "DONE"},
         {"id": 2, "criterion": "No baseline", "verdict": "UNVERIFIABLE"}]
 
@@ -167,7 +168,7 @@ check(pb.find_exempt_line(CLEAN) is None, "find_exempt_line is None without one"
 
 # --- everything wrong at once is reported rule by rule
 multi = "no danger\n![x](y.png)\nCo-Authored-By: Claude <a@b.c>\n- [x] unaudited\n"
-check(sorted(set(rules(multi, refs=(9,))[0])) == ["attribution", "closing-refs", "images", "merge-danger", "ticked-box"],
+check(sorted(set(rules(multi, refs=(9,))[0])) == ["attribution", "closing-refs", "images", "merge-danger", "resting-check", "ticked-box"],
       "each violated rule is reported")
 
 # --- reading the PR: an unreadable PR is NOT CONFIRMED, never a pass
@@ -201,7 +202,7 @@ for label, raw in (("not json", "oops"), ("no closing key", json.dumps({"url": P
 
 
 def run_main(pr_stdout: str, returncode: int = 0, extra=(), gate=("FRESH", "ok"), labels=("enhancement",), red=("RED", "ok"),
-             mac=("none", [], "")):
+             mac=("none", [], ""), resting=("no", [], "")):
     done = subprocess.CompletedProcess(["gh"], returncode, stdout=pr_stdout, stderr="HTTP 502 from the API\n")
     out: list = []
     labels_patch = (mock.patch.object(pb, "_read_issue_labels", side_effect=labels) if isinstance(labels, Exception)
@@ -210,6 +211,7 @@ def run_main(pr_stdout: str, returncode: int = 0, extra=(), gate=("FRESH", "ok")
          mock.patch.object(pb.gate_evidence, "check", return_value=gate), \
          mock.patch.object(pb.gate_evidence, "check_red", return_value=red) as red_mock, \
          mock.patch.object(pb.gate_evidence, "mac_nightly_state", return_value=mac), \
+         mock.patch.object(pb, "q4_state", return_value=resting), \
          labels_patch, \
          mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
         code = pb.main(["--pr", "5", "--issue", "7", *extra])
@@ -266,6 +268,7 @@ def gh_calls(issue: str, pr_stdout: str):
 
     with mock.patch.object(pb, "run_gh", side_effect=fake), \
          mock.patch.object(pb.gate_evidence, "mac_nightly_state", return_value=("none", [], "")), \
+         mock.patch.object(pb, "q4_state", return_value=("no", [], "")), \
          mock.patch("builtins.print"):
         code = pb.main(["--pr", "5", "--repo", "o/app", "--issue", issue])
     return code, {c[0]: c[c.index("--repo") + 1] for c in calls}
@@ -311,5 +314,38 @@ refused, unconfirmed = mac_rules(CLEAN, ("unknown", [], "output not read"))
 check(refused == [] and len(unconfirmed) == 1 and "output not read" in unconfirmed[0], "an unknown state is NOT CONFIRMED, not none")
 code, out = run_main(good, mac=UNVERIFIED)
 check(code == 1 and "REFUSED mac-nightly:" in out and MAC in out, "main wires the gate record in and names the line to add")
+
+# --- resting-check (fleet-config#2419): one four-answer line; Q4 held to the vendored-edit fact
+EDITS = [("scripts/vendored.py", "static_ratchet")]
+
+
+def rest_rules(body: str, state=("no", [], "")):
+    refused, unconfirmed = pb.evaluate(body, closing=[7], issue=7, verdicts=[], gate_state="FRESH",
+                                       allow_images=False, resting=state)
+    return [r.split(":", 1)[0] for r in refused], unconfirmed
+
+
+NO_LINE = CLEAN.replace(RESTING + "\n", "")
+check(rest_rules(NO_LINE)[0] == ["resting-check"], "a body with no resting-check line is refused")
+check(rest_rules(NO_LINE + "\n```\n" + RESTING + "\n```\n")[0] == ["resting-check"], "a line only inside a code fence is refused")
+check(rest_rules(CLEAN.replace("Q2 no", "Q2 maybe"))[0] == ["resting-check"], "an answer other than no or yes is refused")
+check(rest_rules(CLEAN.replace("Q3 no", "Q3 yes"))[0] == ["resting-check"], "a bare yes is refused")
+check(rest_rules(CLEAN.replace("Q3 no", "Q3 yes (diff reader repeated; follow-up #9)")) == ([], []),
+      "a yes naming what it is passes")
+check(rest_rules(CLEAN.replace("Q3 no", "Q3 yes (`branch_diff.read` repeats a reader)")) == ([], []),
+      "a yes may quote code")
+check(rest_rules(CLEAN, ("yes", EDITS, ""))[0] == ["resting-check"], "Q4 no over a vendored edit is refused")
+msg = pb.evaluate(CLEAN, closing=[7], issue=7, verdicts=[], gate_state="FRESH", allow_images=False,
+                  resting=("yes", EDITS, ""))[0][0]
+check("scripts/vendored.py" in msg and "static_ratchet" in msg, "the Q4 refusal names the file and its component")
+check(rest_rules(CLEAN.replace("Q4 no", "Q4 yes (hotfix, upstream issue filed)"), ("yes", EDITS, "")) == ([], []),
+      "Q4 yes with a reason passes over a vendored edit")
+refused, unconfirmed = rest_rules(CLEAN, ("unknown", [], "no merge-base"))
+check(refused == [] and len(unconfirmed) == 1 and "no merge-base" in unconfirmed[0],
+      "an unknown Q4 is NOT CONFIRMED, never a pass")
+code, out = run_main(good, resting=("yes", EDITS, ""))
+check(code == 1 and "REFUSED resting-check:" in out, "main wires resting_check's Q4 answer in")
+code, out = run_main(good, resting=("unknown", [], "no merge-base"))
+check(code == 3 and "PR_BODY=not_confirmed" in out, "main exits 3 when Q4 is unknown")
 
 _h.report_and_exit("test_pr_body")

@@ -232,6 +232,7 @@ The line goes verbatim into the step-4 PR body's Validation and the step-7 summa
   boxes, one per unverifiable criterion, naming its verifier.
   If the diff **untracks a file** (`git rm --cached`, a rename to `.sample`, a `.gitignore` line over a tracked path), say so in the Summary, naming each path: every checkout that pulls it loses its live copy unless its fast-forward goes through `untrack_guard.py` (fleet-config#1086).
   Paste `skills/_lib/instruction_delta/delta.py`'s `INSTRUCTION_DELTA=` line verbatim into the Summary.
+  Run fleet-config's `skills/_lib/resting_check/check.py .` (its `.venv` Python) and put its four answers in the one `**Resting check:**` line (fleet-config's `docs/skills/resting-check.md`).
   A `bug` PR names the confirmed cause: `**Cause:** <the hypothesis the repro proved>`.
   A `bug` PR carries the step-3 red-first record, or `**Red-first:** exempt · <reason>` for a bug with no automatable test.
   Add `**Merge danger:** two-way door · blast radius: <word>` (one-way appends ` · <reason>`).

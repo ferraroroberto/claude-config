@@ -73,6 +73,7 @@ The trio and `/handoff-commit` are specified by their own `SKILL.md`, whose alwa
 - [Instruction delta (prose growth as a reported fact)](skills/instruction-delta.md) — `instruction_delta/delta.py`: net instruction-line change of a branch, in the gate and the PR body
 - [PR-body check (closing refs, images, attribution, ticked boxes, merge danger, Mac nightly)](skills/pr-body-check.md) — `pr_body/check.py`: `/issue-finish` refuses a PR body that breaks a rule, naming the fix
 - Avoided-word flag for issue text — `glossary_check/cli.py`: `/issue-add` runs it on the raw input and the draft; an unreadable glossary is `unknown`, never clear ([why](skills/issue-grill.md#glossary-entries))
+- [Resting check (four questions: second owner, stale mirror, copy, vendored edit)](skills/resting-check.md) — `resting_check/check.py`: the deterministic answers and hints `/issue-start`, `/issue-finish` and `/issue-yolo` read before a branch is handed back or shipped
 - [Debug tags (temporary debug output never merges)](skills/debug-tags.md) — `debug_tags/check.py`: a branch that still adds a tagged debug line is refused before the PR
 - [Skip delta (a gate that covered less, saying so)](skills/skip-delta.md) — `skip_delta.py`: merge verification that names what it skipped
 - [Design review core (rendered facts, scored from data)](skills/design-review-core.md) — `design_review/` measure, eval, judgment, ledger, filing, fleet and inventory stages
