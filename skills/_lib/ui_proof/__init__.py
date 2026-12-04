@@ -31,12 +31,16 @@ and answers the finish gate's question.
       Drive a running app instance (the repo's gate instance) through the
       repo's own `.venv` Playwright and stage one screenshot per viewport x
       theme (default phone 390x844 and desktop 1280x900, light and dark),
-      so no lane writes its own capture test. `--click` reaches the state.
+      so no lane writes its own capture test. `--click` reaches the state (a
+      tap on a leg narrower than 600px, which opens with touch), and the
+      pointer leaves the page before the screenshot.
 
   capture-before|capture-after <repo> [--manifest <path>] [--image "<state>:<viewport>-<theme>=<png>"]
       Copy one phase's screenshots (before on main, after on the branch) into
       `<this checkout>/.proof/_branch/<branch>/`; a manifest also carries
-      its layout-lint findings.
+      its layout-lint findings. All three capture commands record which
+      settings the checkout has blank (`blanked.py`), and the page tells the
+      proof judge not to doubt what only depends on them.
 
   build <repo> --pr <N> --criterion "<state>=<what changed, where to look>" [--no-visual "<criterion>"]
         [--title ...] [--issue N] [--sha <merge sha>]

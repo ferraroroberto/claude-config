@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Tuple
 import git_run
 from fleet_core import hooks_state, runtime_files
 
-from ui_proof import proof
+from ui_proof import blanked, proof
 
 DIR_NAME = ".proof"
 BRANCH_DIR = "_branch"
@@ -134,6 +134,8 @@ def capture(repo: Path, phase: str, manifest: Optional[Path], images: List[dict]
     data = _load_json(folder / DATA_NAME)
     legs: Dict[str, dict] = {_leg_key(e): e for e in data.get(phase, [])}
     missing = []
+    primary = primary_root(repo)
+    unset = blanked.blanked_settings(root.parent, primary.parent if primary else None)
     for e in entries:
         name = f"{phase}-{safe_name(str(e.get('state')))}-{e.get('viewport')}-{e.get('theme')}.png"
         try:
@@ -144,10 +146,13 @@ def capture(repo: Path, phase: str, manifest: Optional[Path], images: List[dict]
         row = {"state": e.get("state"), "viewport": e.get("viewport"), "theme": e.get("theme"), "file": name}
         if linted and "findings" in e:
             row["findings"] = e.get("findings") or []
+        if unset != []:
+            row["blanked"] = unset
         legs[_leg_key(row)] = row
     data.update({"branch": branch, phase: list(legs.values()), f"{phase}_utc": utc_now()})
     _write_json(folder / DATA_NAME, data)
     line = f"CAPTURED={phase} legs={len(entries) - len(missing)} folder={folder}"
+    line += f" blanked={'unknown' if unset is None else ','.join(unset) or 'none'}"
     if missing:
         line += " missing_screenshots=" + ",".join(missing)
     return not missing, line
