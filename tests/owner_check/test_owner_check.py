@@ -19,6 +19,7 @@ sys.path.insert(0, str(REPO / "skills" / "_lib"))
 from owner_check import backfill, block, cli, github, reclassify, repair, rule, step  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
+from board_answer_checks import check_board_answer  # noqa: E402
 from both_labels_checks import check_both_labels  # noqa: E402
 from check_harness import CheckHarness  # noqa: E402
 from cross_repo_checks import check_cross_repo  # noqa: E402
@@ -850,6 +851,7 @@ check_cross_repo(check, run, FakeGh, issue, STEP)
 check_new_view(check, run, FakeGh, issue)
 check_note_kind(check, run, FakeGh, issue, STEP)
 check_lane_steps(check, run, FakeGh, issue, STEP)
+check_board_answer(check, run, FakeGh, issue)
 
 _same = [{"repo": "a", "ref": f"a#{n}", "kind": "validate-after", "try": "x", "expect": "y",
           "run": [{"where": "terminal", "text": text}]} for n, text in ((1, "one"), (2, "two"), (3, "one"))]

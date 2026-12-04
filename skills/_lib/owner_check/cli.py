@@ -4,7 +4,8 @@ Each command prints `KEY=value` lines. `classify`/`finish` exit 0 for none, 1 fo
 required, 3 for unknown (an input could not be read, or a write did not land),
 2 for a refused call. `gate` exits 0 clear, 1 blocked, 3 unknown. `mark`, `amend`,
 `clear`, `ensure-labels` and `backfill` exit 0 when every write landed, 3 otherwise;
-`mark` and `amend` exit 2 for a note with no exact step (`step.py`).
+`mark` and `amend` exit 2 for a note with no exact step (`step.py`); `note`
+exits 2 for an empty answer or an issue with no owner label.
 Contract: `docs/owner-check.md`.
 """
 
@@ -282,6 +283,10 @@ def cmd_amend(args: argparse.Namespace) -> int:
                   f"name the note with --kind {' or --kind '.join(kinds)}")
             return EXIT_REFUSED
         note = block.open_block(issue["comments"], kinds[0]) if kinds else None
+        kept = step.github_answer(str(note.get("try", ""))) if note and not args.try_text else None
+        if kept:
+            print(f"AMENDED=refused reason=the note's try {kept}; replace it with --try")
+            return EXIT_REFUSED
         if not note:
             print(f"AMENDED=refused reason={repo}#{number} has no open owner-check note"
                   f"{f' of kind {args.kind}' if args.kind else ''}; write one with mark, or run repair first")
@@ -294,6 +299,27 @@ def cmd_amend(args: argparse.Namespace) -> int:
         print(f"AMENDED=unknown reason={exc}")
         return EXIT_UNKNOWN
     print(f"AMENDED={repo}#{number}")
+    return EXIT_NONE
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    """The owner answered pending with a note: post it; labels and the standing note stay."""
+    repo, number = args.ref
+    if not args.answer.strip():
+        print("NOTED=refused reason=--answer is empty; there is no note to post")
+        return EXIT_REFUSED
+    try:
+        issue = github.fetch_issue(repo, number)
+        kinds = block.open_kinds(issue["labels"])
+        if not kinds:
+            print(f"NOTED=refused reason={repo}#{number} carries no owner label, so nothing is pending on it")
+            return EXIT_REFUSED
+        github.note(repo, number, block.format_block(block.NOTE, "answered on the Board, still pending", "", (),
+                                                     _today(), answer=args.answer))
+    except github.GhError as exc:
+        print(f"NOTED=unknown reason={exc}")
+        return EXIT_UNKNOWN
+    print(f"NOTED={repo}#{number} kept={','.join(block.LABELS[kind] for kind in kinds)}")
     return EXIT_NONE
 
 
@@ -546,6 +572,11 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("ref", type=_ref)
     cl.add_argument("--answer", required=True)
     cl.set_defaults(func=cmd_clear)
+
+    nt = sub.add_parser("note", help="the owner answered pending with a note: post it, keep the label")
+    nt.add_argument("ref", type=_ref)
+    nt.add_argument("--answer", required=True)
+    nt.set_defaults(func=cmd_note)
 
     ls = sub.add_parser("list", help="every open owner item across the fleet")
     ls.add_argument("--repo", action="append", default=[])

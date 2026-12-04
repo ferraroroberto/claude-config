@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from owner_check import backfill, block, github
+from owner_check import backfill, block, github, step
 
 REPAIR_REASON = "Labelled for an owner check with no note on record"
 
@@ -45,7 +45,7 @@ def build_try(kind: str, bodies: Iterable[Tuple[str, str]]) -> Optional[Tuple[st
         items = unticked(body)
         if items:
             text = "; ".join(_clip(i) for i in items[:_MAX_ITEMS])
-            if kind == block.BEFORE_START and block.vague_action(text):
+            if step.github_answer(text) or (kind == block.BEFORE_START and block.vague_action(text)):
                 continue
             return text, source
     if kind == block.VALIDATE_AFTER:
