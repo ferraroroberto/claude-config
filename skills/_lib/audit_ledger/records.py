@@ -1,7 +1,7 @@
-"""The pure half of `audit_issue.py`: managed-issue identity, the ledger, snapshots and churn.
+"""The pure half of `audit_issue.py`: managed-issue identity, the ledger and churn.
 
 Markers and titles that identify a managed issue, the ledger body's parse and
-render, the snapshot/recurrence tables, and the audit-or-skip decision. No
+render, the recurrence stamp, and the audit-or-skip decision. No
 `gh` here -- only read-only `git` through `git_run` -- so `audit_issue.py`
 keeps every network call (and the seams its tests swap) and re-exports these
 names for its callers.
@@ -77,25 +77,12 @@ BUCKET_KINDS = (
     "documentation",
 )
 
-# `<!-- audit-snapshot -->` column -> managed bucket kind.
-# `sec` and `total` are deliberately absent: security is self-healed and closed
-# on merge, never a cleanup bucket, and `total` is a sum. Bucket kinds with no
-# column (`security`, and non-audit cleanup kinds) have no recurrence to report.
-SNAPSHOT_COLUMNS = {
-    "dup": "duplication",
-    "stale": "stale",
-    "drift": "claude-md-drift",
-    "maint": "maintainability",
-    "slop": "slop",
-    "bug": "bug",
-    "doc": "documentation",
-}
+# The kinds a model-judged audit used to file. `upsert` refuses them: a finding
+# becomes a rule proposal, and issues already open are only drained. `security`
+# stays writable, since its self-heal fixes what it files.
+PROPOSE_ONLY_KINDS = tuple(k for k in BUCKET_KINDS if k != "security") + ("prompt-drift", "glossary-drift")
 
-_SNAPSHOT_MARKER = "<!-- audit-snapshot -->"
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_RECURRENCE_BLOCK_RE = re.compile(
-    r"^[ \t]*<!--[ \t]*audit-recurrence:[^\n]*-->[ \t]*(?:\n>[^\n]*)*\n*", re.MULTILINE
-)
 _RECURRENCE_STATE_RE = re.compile(r"<!--[ \t]*audit-recurrence:[ \t]*state=([\w-]+)")
 
 _LEDGER_MARKER = "<!-- audit-ledger -->"
@@ -298,148 +285,9 @@ def normalize_ledger_body(body: str) -> str:
     )
 
 
-# ---- bucket recurrence ---------------------------------
-# A bucket that is non-zero in two consecutive audit snapshots keeps regrowing,
-# so its cleanup must ship a structural check (lint rule, static test, ratchet)
-# or say why it can't. Snapshots are counts only, so recurrence is per bucket,
-# never per finding. `unknown` is its own state and is never folded into
-# `not-recurring` — a window we couldn't read is not a clean bill.
-
-def is_snapshot(body: str) -> bool:
-    """True only when the snapshot marker is the first line (top-anchored, like `has_marker`)."""
-    return (body or "").replace("\r\n", "\n").lstrip().startswith(_SNAPSHOT_MARKER)
-
-
-def _table_cells(line: str) -> list[str]:
-    return [c.strip() for c in line.strip().strip("|").split("|")]
-
-
-def parse_snapshot(body: str) -> Optional[dict]:
-    """`{"run", "sha", "counts": {kind: int}}` from a snapshot comment, or None if malformed.
-
-    Cells map by header name, not position, so a reordered table still reads.
-    Valid only when `run` is an ISO date and every bucket column is a
-    non-negative integer; anything else is None — never a guessed zero.
-    """
-    if not is_snapshot(body):
-        return None
-    lines = [ln for ln in (body or "").replace("\r\n", "\n").split("\n") if ln.strip().startswith("|")]
-    if len(lines) < 3:
-        return None
-    header = _table_cells(lines[0])
-    data = _table_cells(lines[2])
-    if len(header) != len(data):
-        return None
-    row = dict(zip(header, data))
-    run = row.get("run", "")
-    if not _ISO_DATE_RE.match(run):
-        return None
-    counts: dict[str, int] = {}
-    for col, kind in SNAPSHOT_COLUMNS.items():
-        cell = row.get(col)
-        if cell is None or not cell.isdigit():
-            return None
-        counts[kind] = int(cell)
-    return {"run": run, "sha": row.get("sha", ""), "counts": counts}
-
-
-def snapshot_rows(comments: list[dict]) -> list[Optional[dict]]:
-    """The ledger's snapshot rows, oldest first; a malformed row stays in place as None.
-
-    Ordered by (run date, comment `created_at`) so two audits on one day still
-    count as two rows. A malformed row has no run date and sorts by its post date.
-    """
-    keyed = []
-    for c in comments:
-        body = c.get("body") or ""
-        if not is_snapshot(body):
-            continue
-        created = c.get("created_at") or ""
-        row = parse_snapshot(body)
-        keyed.append(((row["run"] if row else created[:10]), created, row))
-    keyed.sort(key=lambda k: (k[0], k[1]))
-    return [row for _run, _created, row in keyed]
-
-
-def _unknown(reason: str) -> dict:
-    return {
-        "state": "unknown",
-        "reason": reason,
-        "buckets": {kind: {"state": "unknown"} for kind in SNAPSHOT_COLUMNS.values()},
-    }
-
-
-def bucket_recurrence(rows: list[Optional[dict]]) -> dict:
-    """Recurrence per bucket over the last two snapshot rows.
-
-    Never skips back past a malformed row to an older valid one: that would
-    compare two runs that weren't consecutive.
-    """
-    if len(rows) < 2:
-        return _unknown("insufficient-history")
-    previous, latest = rows[-2], rows[-1]
-    if previous is None or latest is None:
-        return _unknown("malformed-row")
-    buckets = {}
-    for kind in SNAPSHOT_COLUMNS.values():
-        a, b = previous["counts"][kind], latest["counts"][kind]
-        buckets[kind] = {"state": "recurring" if a > 0 and b > 0 else "not-recurring", "counts": [a, b]}
-    return {
-        "state": "ok",
-        "rows": len(rows),
-        "latest": f"{latest['run']}@{latest['sha']}",
-        "previous": f"{previous['run']}@{previous['sha']}",
-        "buckets": buckets,
-    }
-
-
-def recurrence_at_upsert(rows: list[Optional[dict]], kind: str) -> dict:
-    """The recurrence state for a bucket issue being upserted by `/codebase-audit` step 8.
-
-    Step 8 upserts *before* step 9 posts this run's snapshot, and a bucket is
-    only upserted when it is non-empty this run. So the window is (latest
-    posted snapshot, this run), and once step 9 posts, it is exactly the last
-    two rows `bucket_recurrence` reads — the stamp and the subcommand agree.
-    """
-    if not rows:
-        return {"state": "unknown", "reason": "insufficient-history"}
-    latest = rows[-1]
-    if latest is None:
-        return {"state": "unknown", "reason": "malformed-row"}
-    if latest["counts"][kind] > 0:
-        return {"state": "recurring", "since": latest["run"]}
-    return {"state": "not-recurring"}
-
-
-def render_recurrence_block(rec: dict) -> Optional[str]:
-    """The one managed recurrence block, or None when the bucket isn't recurring."""
-    if rec["state"] == "recurring":
-        return (
-            f"<!-- audit-recurrence: state=recurring since={rec['since']} -->\n"
-            "> **Recurring: structural check required.** This bucket had findings in two "
-            "consecutive audits. A cleanup PR must also ship one structural check that would "
-            "have caught this class, or record `not encodable: <why>`."
-        )
-    if rec["state"] == "unknown":
-        return (
-            f"<!-- audit-recurrence: state=unknown reason={rec['reason']} -->\n"
-            f"> **Recurrence unknown.** Recurrence could not be established "
-            f"({rec['reason']}), so no structural check is required yet."
-        )
-    return None
-
-
-def apply_recurrence_block(body: str, block: Optional[str]) -> str:
-    """Replace the recurrence block idempotently; `ensure_marker` later puts the identity marker above it.
-
-    Any old block is removed wherever it sits, and the new one (if any) leads
-    the body, so the identity marker stays on line 1 and `has_marker` still matches.
-    """
-    rest = _RECURRENCE_BLOCK_RE.sub("", _MARKER_RE.sub("", body or "")).lstrip("\n")
-    if block is None:
-        return rest
-    return f"{block}\n\n{rest}" if rest else f"{block}\n"
-
+# ---- bucket recurrence ----------------------------------------------------
+# Open bucket issues filed by earlier audits carry a recurrence stamp that
+# their cleanup branch must answer (`structural-gate`).
 
 def recurrence_state_of(body: str) -> Optional[str]:
     """The stamped recurrence state, read only from the top of a managed body (after the identity marker)."""

@@ -29,9 +29,8 @@ Subcommands (every line-oriented output uses the fleet `KEY=value|...` protocol)
   ledger comment --body-file FILE
   digest --run JSON               the run digest markdown
   ping --run JSON --comment-url U one ASCII chat line for a delivered run (exit 2 on a dry run)
-  drift --run JSON [--dry-run] [--date D]
-                                  upsert one `audit: prompt-drift findings` issue per repo
-                                  DRIFT=<repo>|issue=...|tier=easy|hard|none|open=N|new=...
+  propose --run JSON --out FILE
+                                  write the violations grouped by rule, verdicts undecided
 
 State lives in `~/.claude/prompt-audit/state.json` (override the directory with
 `PROMPT_AUDIT_STATE_DIR`); a corrupt file degrades to everything due. The ledger

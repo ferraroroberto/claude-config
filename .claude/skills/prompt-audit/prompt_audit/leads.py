@@ -7,7 +7,7 @@ becomes a rule by itself: each claim either names the tracked section that says
 the same thing (`trace = "<source id>#<section>"`, after which the coverage
 check owns it) or is traced once by a worker, and the result is kept in
 `state.json` so it is never traced again. An untraced claim is reported as
-`unverified` and creates no rule and no `prompt-drift` item.
+`unverified` and creates no rule and no rule proposal.
 """
 
 from __future__ import annotations

@@ -22,6 +22,7 @@ Subcommands (plus `gate` and `ledger-write`, documented on their functions):
 
   upsert --repo OWNER/NAME --kind KIND --title T --body-file F [--label L]
          [--reopen] [--dry-run] [--verify-quotes REPO_PATH]
+         A finding kind (`PROPOSE_ONLY_KINDS`) is refused: audits propose rules.
          0 matches -> create · 1 -> edit · >1 -> edit lowest, close the rest as
          duplicates. Stamps the marker. Prints the canonical issue URL.
          `--reopen` extends the 0-match case to the CLOSED issues before
@@ -31,15 +32,6 @@ Subcommands (plus `gate` and `ledger-write`, documented on their functions):
          and the marker-stamped body after `BODY:`, and writes nothing.
          `--verify-quotes` refuses the whole write when any finding's verbatim
          quote is not in its file (`audit_quote.py`).
-
-         A snapshot-column bucket kind is also stamped with its recurrence
-         block (see `recurrence`).
-
-  recurrence --repo OWNER/NAME [--json]
-         Per bucket, whether the last two `<!-- audit-snapshot -->` ledger
-         comments were both non-zero: `RECURRENCE=ok|unknown` then one
-         `BUCKET=<kind> STATE=recurring|not-recurring|unknown` line each.
-         Exit 0 ok, 2 unknown.
 
   structural-gate --repo-path P --base REF --issue-body-file F [--scaffold DIR]
          For a recurring bucket's cleanup branch: `STRUCTURAL=pass|fail|n/a|
@@ -76,7 +68,6 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_run  # noqa: E402
@@ -93,14 +84,11 @@ from audit_ledger.records import (  # noqa: E402
     BUCKET_KINDS,
     DEFAULT_SIGNIFICANCE_THRESHOLD,
     KINDS,
-    SNAPSHOT_COLUMNS,
+    PROPOSE_ONLY_KINDS,
     UNPARSEABLE_LEDGER,
     UNRESOLVABLE_BASELINE,
-    _unknown,
-    apply_recurrence_block,
     audit_only_churn,
     bucket_issue_numbers,
-    bucket_recurrence,
     commits_since,
     ensure_marker,
     has_marker,
@@ -109,12 +97,9 @@ from audit_ledger.records import (  # noqa: E402
     parse_ledger,
     plan,
     recordable_ledger_sha,
-    recurrence_at_upsert,
     recurrence_state_of,
     render_ledger_body,
-    render_recurrence_block,
     rubric_sha_of_path,
-    snapshot_rows,
     title_matches,
     unexplained_weighted_loc,
 )
@@ -128,13 +113,7 @@ from audit_ledger.records import (
     default_branch_sha as default_branch_sha,
 )
 from audit_ledger.records import (
-    is_snapshot as is_snapshot,
-)
-from audit_ledger.records import (
     marker_for as marker_for,
-)
-from audit_ledger.records import (
-    parse_snapshot as parse_snapshot,
 )
 from audit_ledger.records import (
     pr_weight as pr_weight,
@@ -325,6 +304,11 @@ def cmd_upsert(
     # reached three repos.
     if kind == "ledger":
         body = normalize_ledger_body(body)
+    if kind in PROPOSE_ONLY_KINDS:
+        # The audits that wrote these never converge, so nothing new is fed into
+        # them: no issue is created and an open one gains no finding.
+        sys.exit(f"FILING=refused kind={kind}: audits propose rules, they do not file findings "
+                 "(skills/_lib/rule_proposals/cli.py); nothing was written")
     if verify_quotes is not None:
         # The one content check this helper runs, and only on request: a
         # finding whose verbatim quote isn't in the named file is refused
@@ -336,61 +320,10 @@ def cmd_upsert(
             for v in bad:
                 print(f"{v.status} {v.path}:{v.line}", file=sys.stderr)
             sys.exit(f"QUOTES=unverified count={len(bad)}: remove or fix these findings; nothing was written")
-    if kind in SNAPSHOT_COLUMNS.values():
-        # Stamped in the tool, not the skill prose (same principle as
-        # `render_ledger_body`): every bucket upsert carries its recurrence.
-        rec = upsert_recurrence(repo, kind)
-        body = apply_recurrence_block(body, render_recurrence_block(rec))
     if dry_run:
         print("\n".join(dry_run_lines(repo, kind, title, body)))
         return
     print(_upsert_issue(repo, kind, title, body, label, reopen))
-
-
-def _fetch_snapshot_rows(repo: str) -> tuple[Optional[list[Optional[dict]]], Optional[str]]:
-    """`(rows, None)` from the repo's ledger comments, or `(None, reason)` when they can't be read."""
-    try:
-        keep, _dupes = plan(_list_open(repo), "ledger")
-        if keep is None:
-            return None, "no-ledger"
-        out = gh([
-            "api", f"repos/{repo}/issues/{keep}/comments", "--paginate",
-            "--jq", ".[] | {created_at, body}",
-        ])
-    except SystemExit:
-        return None, "gh-error"
-    comments = [json.loads(line) for line in out.splitlines() if line.strip()]
-    return snapshot_rows(comments), None
-
-
-def upsert_recurrence(repo: str, kind: str) -> dict:
-    rows, reason = _fetch_snapshot_rows(repo)
-    if rows is None:
-        return {"state": "unknown", "reason": reason}
-    return recurrence_at_upsert(rows, kind)
-
-
-def recurrence_lines(result: dict) -> list[str]:
-    """The `recurrence` subcommand's line output — all seven buckets, every time."""
-    if result["state"] != "ok":
-        head = f"RECURRENCE=unknown REASON={result['reason']}"
-    else:
-        head = (f"RECURRENCE=ok ROWS={result['rows']} LATEST={result['latest']} "
-                f"PREVIOUS={result['previous']}")
-    lines = [head]
-    for kind, b in result["buckets"].items():
-        line = f"BUCKET={kind} STATE={b['state']}"
-        if "counts" in b:
-            line += f" COUNTS={b['counts'][0]},{b['counts'][1]}"
-        lines.append(line)
-    return lines
-
-
-def cmd_recurrence(repo: str, as_json: bool) -> int:
-    rows, reason = _fetch_snapshot_rows(repo)
-    result = _unknown(reason) if rows is None else bucket_recurrence(rows)
-    print(json.dumps(result) if as_json else "\n".join(recurrence_lines(result)))
-    return 0 if result["state"] == "ok" else 2
 
 
 def structural_gate(repo_path: str, base: str, issue_body: str,
@@ -650,10 +583,6 @@ def main(argv: list[str] | None = None) -> None:
     lw.add_argument("--repo", required=True)
     lw.add_argument("--repo-path", required=True)
 
-    rc = sub.add_parser("recurrence")
-    rc.add_argument("--repo", required=True)
-    rc.add_argument("--json", action="store_true")
-
     sg = sub.add_parser("structural-gate")
     sg.add_argument("--repo-path", required=True)
     sg.add_argument("--base", required=True, help="e.g. origin/main")
@@ -680,8 +609,6 @@ def main(argv: list[str] | None = None) -> None:
         cmd_gate(args.repo, args.repo_path)
     elif args.cmd == "ledger-write":
         cmd_ledger_write(args.repo, args.repo_path)
-    elif args.cmd == "recurrence":
-        sys.exit(cmd_recurrence(args.repo, args.json))
     elif args.cmd == "structural-gate":
         with open(args.issue_body_file, encoding="utf-8") as fh:
             body = fh.read()

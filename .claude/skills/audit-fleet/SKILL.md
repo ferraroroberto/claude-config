@@ -1,24 +1,25 @@
 ---
 name: audit-fleet
-description: Run /codebase-audit across every repo in the E:\automation fleet in one pass, emitting one weekly digest (GitHub comment + Telegram ping). Whole-fleet quality sweep — e.g. "/audit-fleet", "audit the whole fleet", "weekly codebase audit across all repos". Also runs unattended weekly.
+description: Run /codebase-audit across every repo in the E:\automation fleet in one pass, emitting one monthly digest of proposed gate rules (GitHub comment + Telegram ping); never files cleanup issues. Whole-fleet quality sweep — e.g. "/audit-fleet", "audit the whole fleet", "monthly codebase audit across all repos". Also runs unattended monthly.
 ---
 
 # audit-fleet
 
 **Capability preflight:** read [workflow-capabilities](E:/automation/fleet-config/docs/workflow-capabilities.md) and bind dispatch, results, waits, cancellation, model tiers and questions to this session’s actual tools before proceeding. Tool names below are conditional examples (Claude Code only); the contract governs adaptation. Keep this skill’s worktree, independent-review, human-review and shipping gates.
 
-**Goal:** fleet-wide, idempotent, scatter-gather wrapper around `/codebase-audit`. Walk every repo under `E:\automation\`, cheaply skip unchanged ones, audit changed ones through a **bounded window of up to 3 concurrent sub-agents** (one per repo), collect results into **one diff-based digest**: GitHub comment on the `audit-fleet digest state` ledger issue in `fleet-config` + stdout, with a Telegram ping via `notify_complete.py --kind audit`.
+**Goal:** fleet-wide, idempotent, scatter-gather wrapper around `/codebase-audit`. Walk every repo under `E:\automation\`, cheaply skip unchanged ones, audit changed ones through a **bounded window of up to 3 concurrent sub-agents** (one per repo), merge their **rule proposals** into **one digest**: GitHub comment on the `audit-fleet digest state` ledger issue in `fleet-config` + stdout, with a Telegram ping via `notify_complete.py --kind audit`.
 
 **Scope boundary — source code, not context.** Audits *project source code* quality only. Fleet *context surface* is `/context-audit`'s lens; web-app *visual conformance* is `/design-sweep`'s (files `design-drift`/`cert-drift` issues). This digest only *reports* that bucket's open counts week-over-week (step 5); never runs the design lint itself.
 
-**Files no issues itself.** Only writes: (a) audit issues each sub-agent's `/codebase-audit` files and the glossary pass's `glossary-drift` issues, (b) per-repo `audit-meta` ledger, (c) one `audit-fleet digest state` ledger issue in `fleet-config`, (d) the digest comment on it, (e) one `fleet practices ledger` issue in `project-scaffolding`. Orchestrator never edits source, commits, pushes, or restarts anything. **One exception inside sub-agents:** `/codebase-audit` step 8b self-heals a **security** finding in place, under its own gates (enumerated in Hard rules below).
+**No cleanup issues, ever.** A model-judged read finds something new every time, so the sweep proposes gate rules instead of filing findings. Its only writes: (a) at most three `rule-proposal` issues per run (project-scaffolding or the owning repo), through `skills/_lib/rule_proposals/cli.py`, (b) per-repo `audit-meta` ledger, (c) one `audit-fleet digest state` ledger issue in `fleet-config`, (d) the digest comment on it, (e) one `fleet practices ledger` issue in `project-scaffolding`. Orchestrator never edits source, commits, pushes, or restarts anything. **One exception inside sub-agents:** `/codebase-audit` step 8b self-heals a **security** finding in place, under its own gates (enumerated in Hard rules below).
 
-**Unattended.** Weekly app-launcher job invokes co-located `run-weekly.bat`, routing `/audit-fleet` + Sonnet/high-effort/bypass-permissions flags through `claude_progress.py`. Every step must degrade gracefully, never block on a prompt. Orchestrator runs `easy` tier; step-3 sweep sub-agents run `hard` tier (`docs/model-tiers.md`).
+**Unattended.** A monthly app-launcher job invokes co-located `run-weekly.bat`, routing `/audit-fleet` + Sonnet/high-effort/bypass-permissions flags through `claude_progress.py`. Every step must degrade gracefully, never block on a prompt. Orchestrator runs `easy` tier; step-3 sweep sub-agents run `hard` tier (`docs/model-tiers.md`).
 
 ## Arguments
 
 - No argument → whole fleet.
 - One argument matching a repo name (e.g. `/audit-fleet app-launcher`) → restrict to that repo (bare name match).
+- `--dry-run` (with or without a repo) → write nothing: pass `--dry-run` to the sweep, brief sub-agents as a dry run, run the proposal filer with `--dry-run`, print the digest to stdout, and skip step 4b, both step-5 ledger writes, and step 6's comment, assertion and ping. A repo named on a dry run is audited whatever the gate decided (`unchanged`, `below_threshold`, `self_fix`); a skipped or errored one is still reported, not audited.
 - Anything else → treat as no argument.
 
 ## Execution rules (read before running any command)
@@ -53,7 +54,7 @@ Enumeration + per-repo gating is **one deterministic Python sweep**; orchestrato
 **Launch** (returns in well under a second):
 
 ```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/fleet_audit_scan.py --root E:\automation [--only <repo-name>] --detach
+E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/fleet_audit_scan.py --root E:\automation [--only <repo-name>] [--dry-run] --detach
 ```
 
 Prints exactly one line: `LAUNCHED pid=<pid> out=<result-path> log=<log-path>`
@@ -87,8 +88,7 @@ JSON shape:
  "accounting": {"enumerated": N, "bucketed": N, "unaccounted": 0, "balanced": true},
  "broken_ledgers": [<the to_audit entries that carry a "reason">],
  "structure": {"lines": ["- <repo>  files N (+d)  fns N (±0)  dirs N (-d)  excess N (+d)", "- <repo>  not adopted", "- <repo>  unknown (<reason>)", "- fleet total: ..."], "headline": "structure debt grew: <repos>"|null, "state_lines": ["structure-last-run-at: <YYYY-MM-DD>", "structure:<repo>: files=N fns=N dirs=N excess=N", "structure:<repo>: not adopted"|"unknown", ..., "structure-near:<repo>: files=N fns=N"|"not adopted"|"unknown", ...], "grew": ["<repo>", ...], "near_lines": ["- <repo>  files N (+d)  fns N (-d)", "- <repo>  not adopted", "- <repo>  unknown (<reason>)", "- fleet total: ..."]},
- "gate_coverage": {"lines": ["- <repo>  ratchets N (+d)  rules N (±0)  hits N (-d)  [static N, docs N, ...; rules: no-window, ...]", "- <repo>  not adopted", "- <repo>  unknown (<reason>)", "- fleet total: ..."], "state_lines": ["gate-last-run-at: <YYYY-MM-DD>", "gate:<repo>: ratchets=N rules=N hits=N", "gate:<repo>: not adopted"|"unknown", ...]},
- "glossary": {"date": "<YYYY-MM-DD>", "entries": [...], "due": [{"repo": "...", "path": "...", "glossary": "GLOSSARY.md", "fleet_glossary": "docs/fleet-glossary.md"}, ...]}}
+ "gate_coverage": {"lines": ["- <repo>  ratchets N (+d)  rules N (±0)  hits N (-d)  [static N, docs N, ...; rules: no-window, ...]", "- <repo>  not adopted", "- <repo>  unknown (<reason>)", "- fleet total: ..."], "state_lines": ["gate-last-run-at: <YYYY-MM-DD>", "gate:<repo>: ratchets=N rules=N hits=N", "gate:<repo>: not adopted"|"unknown", ...]}}
 ```
 
 `enumerated` counts repos the walk *found*, before any decision; `accounting` asserts the seven buckets sum back to it. `restored_untracked` is not a bucket: it annotates a repo already in one. A repo in no bucket shows nonzero `unaccounted` / `balanced: false` (fleet-config#567). Never report counts that don't add up as healthy.
@@ -97,13 +97,11 @@ JSON shape:
 
 `gate_coverage` is the deterministic gate-coverage section (`skills/_lib/gate_coverage/`), computed in the same sweep: how much of each repo the ratchets already enforce. For each repo it reads `.fleet.toml` and every enabled ratchet's baseline from `origin/<default>`, never the checkout, and reports the enabled ratchet tables, the `[conventions_ratchet]` `rules` and the baselined hit count per ratchet, compared with the `gate:<repo>:` lines of the digest-state body. A repo with no enabled ratchet table is `not adopted`; an unreadable `.fleet.toml` is `unknown (<reason>)`, and a baseline that cannot be counted marks only its own table `unknown (<reason>)` while the repo's other tables still count (its hit change is withheld as `partial`); neither is a zero. Print `lines` and `state_lines` verbatim in step 5. Promotion of a repo's own check into a scaffold rule is `/cleanup-fleet`'s job ([conventions-ratchet intake](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/conventions-ratchet.md#adding-a-rule-from-a-promotion-issue)); this section only measures coverage.
 
-`glossary.due` is the glossary pass's work list (step 3b): every repo that has adopted the glossary, except one whose default branch and glossaries have not moved since its last pass, or one the gate could not sync. Never pick the list yourself.
+A `stale_lock` entry is a repo carrying a stranded `.git/index.lock` — **the one bucket that never self-heals**: surface every entry by name, every run, until a human clears it. Invisible to every read (`status`, `fetch`, `rev-list`, an up-to-date `pull --ff-only` all exit 0) while the repo is frozen against every write (fleet-config#667). `verdict: stale` = no git process running at all; `stale_unconfirmed` = past threshold but couldn't be established — both need a look, neither auto-repaired. **Never delete a lock from this skill**, and never instruct a sub-agent to — it's another process's file; fix is a human confirming the holder is dead, then removing it.
 
-A `stale_lock` entry is a repo carrying a stranded `.git/index.lock` — **the one bucket that never self-heals**: surface every entry by name, every week, until a human clears it. Invisible to every read (`status`, `fetch`, `rev-list`, an up-to-date `pull --ff-only` all exit 0) while the repo is frozen against every write (fleet-config#667). `verdict: stale` = no git process running at all; `stale_unconfirmed` = past threshold but couldn't be established — both need a look, neither auto-repaired. **Never delete a lock from this skill**, and never instruct a sub-agent to — it's another process's file; fix is a human confirming the holder is dead, then removing it.
+A `to_audit` entry carrying a `reason` is **not** organic change — the gate was *forced* to audit because it couldn't read the ledger (the scan's `broken_ledgers` field lists these; don't re-derive the filter in prose). `unresolvable-baseline` = recorded `last-audited-sha` (`baseline_sha`) resolves to nothing in the checkout (almost always a squash-merged, deleted feature-branch tip). `unparseable-ledger` = the ledger issue (`ledger_issue`) carries no readable `<!-- audit-ledger` block. Both belong in `to_audit` (safe answer), but each re-bills a full Opus whole-repo pass *every run* until the ledger is repaired — surface by name in the plan line and digest. Both self-heal once the repo's own audit reaches step 9 (every ledger write normalizes the block).
 
-A `to_audit` entry carrying a `reason` is **not** organic change — the gate was *forced* to audit because it couldn't read the ledger (the scan's `broken_ledgers` field lists these; don't re-derive the filter in prose). `unresolvable-baseline` = recorded `last-audited-sha` (`baseline_sha`) resolves to nothing in the checkout (almost always a squash-merged, deleted feature-branch tip). `unparseable-ledger` = the ledger issue (`ledger_issue`) carries no readable `<!-- audit-ledger` block. Both belong in `to_audit` (safe answer), but each re-bills a full Opus whole-repo pass *every week* until the ledger is repaired — surface by name in the plan line and digest. Both self-heal once the repo's own audit reaches step 9 (every ledger write normalizes the block).
-
-For every `self_fix` entry, the script has **already** advanced that repo's ledger (HEAD sha + today's date, same rubric-sha) and posted a `<!-- audit-self-fix -->` comment on its ledger issue — no further write needed. A `below_threshold` entry: the repo has real organic commits since last audit, but weighted-LOC significance (`skills/_lib/audit_issue.py`'s `unexplained_weighted_loc` — feature/refactor full weight, docs/test none, fix/chore partial) hasn't crossed the threshold. Its ledger sha is **not** advanced — next week covers the same growing range plus new changes, accumulating until it crosses into `to_audit` (which then covers everything back to the ledger sha). If the single-repo argument was passed, `--only <name>` restricts the whole sweep to it.
+For every `self_fix` entry, the script has **already** advanced that repo's ledger (HEAD sha + today's date, same rubric-sha) and posted a `<!-- audit-self-fix -->` comment on its ledger issue — no further write needed. A `below_threshold` entry: the repo has real organic commits since last audit, but weighted-LOC significance (`skills/_lib/audit_issue.py`'s `unexplained_weighted_loc` — feature/refactor full weight, docs/test none, fix/chore partial) hasn't crossed the threshold. Its ledger sha is **not** advanced — the next run covers the same growing range plus new changes, accumulating until it crosses into `to_audit` (which then covers everything back to the ledger sha). If the single-repo argument was passed, `--only <name>` restricts the whole sweep to it.
 
 Print a one-line plan from the JSON, e.g.:
 
@@ -121,7 +119,7 @@ Lead with `accounting.enumerated`; print `broken-ledger:` naming every `broken_l
 
 **Name every skipped repo with its own `reason` string, verbatim from the JSON — never a bare count, never a hardcoded list of expected reasons** (`fleet-config#642`, `#667`). A new reason must reach the operator by name without this file being edited again, so render from the reason returned, never from a vocabulary written here.
 
-If `to_audit` is empty, skip steps 3, 4 and 4b but still run step 3b, then step 5 with an empty result set (digest still goes out).
+If `to_audit` is empty, skip steps 3, 4 and 4b, then run step 5 with an empty result set (digest still goes out).
 
 ### 3. Audit each repo — a bounded window, self-paced against the live session budget
 
@@ -129,12 +127,12 @@ Process the to-audit list through a **bounded concurrency window of up to 3 sub-
 
 Before each dispatch/refill, call `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/rate_gate.py check` and branch on `DECISION`:
 
-- **`OK` / `UNKNOWN`** (`UNKNOWN` is interactive-only) → dispatch eligible repos through the capability contract, hard tier, up to the smaller of three workers and the available host slots. Collect each terminal result in the same turn before refilling; a timeout is still pending. No-spawn fallback is explicit serial audit execution with the same per-repo issue/report gates. Audit work in different repos does not need worktrees unless the invoked security-heal path writes code; that path retains its own isolation and shipping gates.
-- **`PAUSE`** → stop dispatching new sub-agents (let in-flight ones finish), wait via `Monitor`'s until-loop pattern against the printed `WAIT_SECONDS` (never `RESETS_AT`: only `WAIT_SECONDS` fits the stall watchdog, fleet-config#891), re-check and resume. **Cap: 3 pause cycles per run** — a 4th would-be pause instead marks every remaining repo `SKIPPED (session limit — exceeded pause retries)` and moves to the digest; next week's ledger gate picks these up for free. A scheduled run (`MODE=unattended`) with no fresh statusline signal also gets `PAUSE` (`REASON=cache_missing|cache_stale|usage_missing`, `USED_PCT=null`) — the same path and the same cap, never a blind dispatch (fleet-config#825). Record every gate line's `DECISION`/`REASON`/`MODE` for the digest.
+- **`OK` / `UNKNOWN`** (`UNKNOWN` is interactive-only) → dispatch eligible repos through the capability contract, hard tier, up to the smaller of three workers and the available host slots. Collect each terminal result in the same turn before refilling; a timeout is still pending. No-spawn fallback is explicit serial audit execution with the same per-repo proposal/report gates. Audit work in different repos does not need worktrees unless the invoked security-heal path writes code; that path retains its own isolation and shipping gates.
+- **`PAUSE`** → stop dispatching new sub-agents (let in-flight ones finish), wait via `Monitor`'s until-loop pattern against the printed `WAIT_SECONDS` (never `RESETS_AT`: only `WAIT_SECONDS` fits the stall watchdog, fleet-config#891), re-check and resume. **Cap: 3 pause cycles per run** — a 4th would-be pause instead marks every remaining repo `SKIPPED (session limit — exceeded pause retries)` and moves to the digest; the next run's ledger gate picks these up for free. A scheduled run (`MODE=unattended`) with no fresh statusline signal also gets `PAUSE` (`REASON=cache_missing|cache_stale|usage_missing`, `USED_PCT=null`) — the same path and the same cap, never a blind dispatch (fleet-config#825). Record every gate line's `DECISION`/`REASON`/`MODE` for the digest.
 
 **Reactive fallback.** A sub-agent failure carrying a rate-limit signature ("Server is temporarily limiting requests", "usage limit", "rate limit", "429", "Overloaded") despite the proactive gate is treated as `PAUSE`: stop dispatching, wait (re-run `rate_gate.py check` for a fresh `WAIT_SECONDS`, conservative fallback wait if still `UNKNOWN`), resume. A failure *without* a rate-limit signature stays an ordinary per-repo `ERROR` and the window keeps refilling.
 
-Prompt template (substitute `<name>` / `<path>`):
+Create one fresh run directory (`E:/tmp/audit-fleet-<date>-<HHMM>/`) for the proposal files. Prompt template (substitute `<name>` / `<path>` / `<run-dir>`; on a dry run append `Dry run: pass --dry-run to the skill; write nothing, no ledger, no security heal.`):
 
 ```
 Run a resting-state codebase audit on the <name> repo.
@@ -142,24 +140,25 @@ Run a resting-state codebase audit on the <name> repo.
 1. cd to <path>.
 2. Execute the procedure in
    E:\automation\fleet-config\skills\codebase-audit\SKILL.md against this repo,
-   whole-repo scope. That skill files at most 7 GitHub issues bucketed by
-   finding type (one bucket reviews README/docs quality, one flags AI-slop
-   bloat), dedupes against open issues, and updates the repo's audit-meta
-   ledger. Follow it exactly — including its own ledger gate (step 2): if it
-   decides nothing changed, that is a valid result, report it.
+   whole-repo scope, with --proposals <run-dir>/<name>.proposals.json. You write the rule
+   proposals to that file and file NO issue for them: no bucket issue, no
+   rule-proposal issue. Follow the skill exactly — including its own ledger gate
+   (step 2): if it decides nothing changed, that is a valid result, report it.
 3. Do NOT edit source, commit, push, or restart anything — with the SINGLE
    exception that skill spells out in its step 8b: a SECURITY finding is
    self-healed in place (redacted issue + auto-fix + auto-merge, or escalate on
    failure). That is the only code-writing path; obey step 8b's rules exactly
    (claim the repo, mandatory regression test, generic commit/PR/test text,
    auto-merge only on a green gate, fire the private --kind security alert).
-   Never name the vulnerability in any public text. For every non-security
-   bucket, filing issues and updating the ledger remain the only writes.
+   Never name the vulnerability in any public text. For everything else the
+   proposal file and the ledger are the only writes.
 
 Report back in this exact shape so the orchestrator can build the digest:
   - Repo: <name>
-  - Result: AUDITED (<N> issues filed) | CLEAN (no findings) | SKIPPED-BY-LEDGER
-  - Filed: <bucket → issue URL (<new> new, <carried> carried, <stale> not re-surfaced, <resurfaced> re-surfaced), one per line; omit if none>
+  - Result: AUDITED (<N> proposals) | CLEAN (no findings) | SKIPPED-BY-LEDGER
+  - Proposals file: <path; omit if none>
+  - Gate-enforced: <the bucket names of the `gate-enforced-bucket:` lines, or
+    "none", or "unknown (<reason>)">
   - Security: <NONE | HEALED (<count> gap(s), PR merged, private alert sent) |
     ESCALATED (<count>, branch left for manual /issue-finish)> — a bare count +
     disposition, NEVER any detail, file, or vulnerability class
@@ -171,28 +170,7 @@ Report back in this exact shape so the orchestrator can build the digest:
   - Note: <one line if anything surprising came up>
 ```
 
-The `new`/`carried`/`stale`/`resurfaced` counts per bucket come straight from `/codebase-audit` step 10's final report table (from step 8's run-log counts, never recomputed) — lets the digest (step 5) separate genuinely new findings from standing backlog.
-
 Keep the window full: each time a sub-agent returns and its report is recorded, immediately dispatch the next pending repo (up to the 3-in-flight cap, subject to `rate_gate.py check`). Print a one-line progress marker per repo as it completes (e.g. `[3/12] photo-ocr — AUDITED`). Do **not** sleep between dispatches when the gate reads `OK` — refill the moment a slot frees. Entire loop runs in one turn: wait for the in-flight window inside it (`docs/workflow-capabilities.md` § Waiting inside a turn), refill on each return, repeat until the to-audit list is drained — turn never ends with a sub-agent still dispatched (`fleet-config#506`).
-
-### 3b. Glossary pass — every repo in `glossary.due`
-
-One `easy`-tier sub-agent per entry, through the same window, rate gate, reactive fallback and same-turn blocking as step 3, once the audits are drained. It only proposes. Prompt (substitute the entry's fields):
-
-```
-Run the glossary pass on the <repo> repo at <path>. Follow
-E:\automation\fleet-config\.claude\skills\audit-fleet\glossary-pass.md exactly.
-Glossary: <glossary>. Fleet glossary: <fleet_glossary>. Do not edit, commit or
-push anything: your one write is that repo's glossary-drift issue.
-```
-
-Then, even when `due` is empty, build the section from the sweep result and each sub-agent's last line, one `--result` per `Glossary:` line that reports a count (a failed or missing one gets none):
-
-```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/glossary_check/audit_pass.py report --sweep "$SWEEP_RESULT" [--result <repo>=<N>@<issue url>] [--result <repo>=0]
-```
-
-It prints `{"lines", "state_lines", "edited"}` for step 5. Exit 1: `edited` names repos whose glossary or baseline changed during the run — report them, never revert. Exit 2: print `glossary pass: unknown (<reason>)` in the digest and keep the previous `glossary:` state lines as they are.
 
 ### 4. Collect results
 
@@ -203,6 +181,8 @@ Hold each sub-agent's structured report as it returns. When the to-audit list is
 
 ### 4b. Upsert the fleet practices ledger
 
+Skipped on a dry run.
+
 Collect `Promotion candidates` lines from every sub-agent report. If **all** were empty, skip this step (digest notes "no new assets"). Otherwise maintain one living catalog issue in **`ferraroroberto/project-scaffolding`** — the cross-fleet "things that work" ledger — labelled `audit-meta` so it stays out of work listings.
 
 Read the existing ledger:
@@ -212,7 +192,7 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
   --repo ferraroroberto/project-scaffolding --kind practices
 ```
 
-Merge this run's candidates into the returned body: **preserve every existing entry verbatim**, **dedupe by repo + capability** (refresh `Where:` path if it moved), append a dated `## Ledger run log` bullet. Sort into two sections — **Capabilities** (fleet-worthy assets) and **Convention candidates** (nominations for `project-scaffolding`). The ledger only *nominates* conventions — filing one is a manual `/issue-add` call, so the weekly run never auto-spams `project-scaffolding`. Body shape (no hard wraps; helper prepends the `kind=practices` marker — keep `<!-- fleet-practices -->` intact):
+Merge this run's candidates into the returned body: **preserve every existing entry verbatim**, **dedupe by repo + capability** (refresh `Where:` path if it moved), append a dated `## Ledger run log` bullet. Sort into two sections — **Capabilities** (fleet-worthy assets) and **Convention candidates** (nominations for `project-scaffolding`). The ledger only *nominates* conventions — filing one is a manual `/issue-add` call, so a run never auto-spams `project-scaffolding`. Body shape (no hard wraps; helper prepends the `kind=practices` marker — keep `<!-- fleet-practices -->` intact):
 
 ```
 <!-- fleet-practices -->
@@ -224,7 +204,7 @@ Merge this run's candidates into the returned body: **preserve every existing en
 - <YYYY-MM-DD>: +N capabilities, +M candidates from <repos>.
 ```
 
-Write to a **unique** temp file — never a fixed shared name (parallel sub-agents share `E:/tmp`, same rule as `skills/codebase-audit/SKILL.md` step 8): `E:/tmp/audit-practices-ledger-<short-sha>.md`, `<short-sha>` = `git rev-parse --short HEAD` in this repo. Then upsert:
+Write to a **unique** temp file — never a fixed shared name (parallel sub-agents share `E:/tmp`, same rule as `skills/codebase-audit/SKILL.md` step 7): `E:/tmp/audit-practices-ledger-<short-sha>.md`, `<short-sha>` = `git rev-parse --short HEAD` in this repo. Then upsert:
 
 ```
 E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py upsert \
@@ -234,16 +214,26 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
 
 Capture the printed URL as `PRACTICES_LEDGER_URL` for the digest. If the upsert fails (e.g. no access to `project-scaffolding`), note `practices: skipped (<reason>)` and carry on — **never fail the run over the ledger.**
 
+### 4c. Merge and file the rule proposals
+
+Once every report is in, one call over all the proposal files files the proposals (`--dry-run` on a dry run). Never file per repo, and never hand-run `gh issue create`:
+
+```
+E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/rule_proposals/cli.py file \
+  --proposals <run-dir>/*.proposals.json --out <run-dir>/proposals.md [--dry-run]
+```
+
+It prints the digest section and a `RULE_PROPOSALS=` line. No proposal files → print `Rule proposals: none` yourself. Exit 1 or 2 goes into the digest with its output, never as filed.
+
 ### 5. Build the digest
 
 A run always reaches this step with a complete result set — every repo `AUDITED`/`CLEAN`/`SKIPPED-BY-LEDGER`/`SELF-FIX`/`BELOW-THRESHOLD`/`ERROR`, or (only if the 3-pause safety net was hit) `SKIPPED (session limit — exceeded pause retries)`. `SELF-FIX` and `BELOW-THRESHOLD` were decided entirely by step 2's sweep — no sub-agent ran; for `BELOW-THRESHOLD` the ledger is deliberately **not** advanced. Build and deliver the full digest in every case; session-limit skips are flagged, not silently dropped.
 
-Read the digest-state ledger first (week-over-week, not a re-list): `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py get --repo ferraroroberto/fleet-config --kind digest`. Parse the `<!-- audit-fleet-digest -->` block:
+Read the digest-state ledger first (changes since the previous run, not a re-list): `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py get --repo ferraroroberto/fleet-config --kind digest`. Parse the `<!-- audit-fleet-digest -->` block:
 
 ```
 <!-- audit-fleet-digest -->
 last-run-at: <YYYY-MM-DD>
-<name>: <open-audit-issue-count>
 ...
 design-drift-last-run-at: <YYYY-MM-DD>
 design-drift:<name>: <open-design-drift-count>
@@ -256,12 +246,9 @@ structure-near:<name>: files=<N> fns=<N> | not adopted | unknown
 gate-last-run-at: <YYYY-MM-DD>
 gate:<name>: ratchets=<N> rules=<N> hits=<N> | not adopted | unknown
 ...
-glossary-last-run-at: <YYYY-MM-DD>
-glossary:<name>: head=<sha> terms=<hash> findings=<N> | not adopted | unknown | not run
-...
 ```
 
-Code-bucket per-repo lines are bare `<name>: <count>`; `design-drift:`/`cert-drift:`-prefixed keys below `design-drift-last-run-at:` are the **design bucket's own accounting**, kept separate so a design-drift issue never inflates a repo's code-finding count or `+N since last week` delta (fleet-config#180). Treat a ledger with no `design-drift-last-run-at:` line (pre-#180) as an empty design baseline — note as initial snapshot, not a delta. The `structure:`-prefixed lines are the structure bucket's own accounting, written verbatim from step 2's `structure.state_lines` and read back by the next sweep's scan; the orchestrator never parses them. The `gate:`-prefixed lines are the gate-coverage section's, written verbatim from step 2's `gate_coverage.state_lines` the same way, and the `glossary:` lines verbatim from step 3b's `state_lines`.
+The `design-drift:`/`cert-drift:`-prefixed keys below `design-drift-last-run-at:` are the **design bucket's own accounting** (fleet-config#180). Treat a ledger with no `design-drift-last-run-at:` line (pre-#180) as an empty design baseline — note as initial snapshot, not a delta. The `structure:`-prefixed lines are the structure bucket's own accounting, written verbatim from step 2's `structure.state_lines` and read back by the next sweep's scan; the orchestrator never parses them. The `gate:`-prefixed lines are the gate-coverage section's, written verbatim from step 2's `gate_coverage.state_lines` the same way.
 
 **Count the design-drift bucket (read-only).** `design-drift`/`cert-drift` issues are filed by `/design-sweep`/`/design-sync`, never by an audit sub-agent — count open issues directly via the Issues API rather than `gh search issues --owner` (Search-API-backed, observed reporting issues open for 5+ weeks after they closed — fleet-config#623):
 
@@ -270,30 +257,28 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
 E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/gh_issue_fetch.py fetch --label cert-drift
 ```
 
-Dormant repos (`docs/fleet-scope.md`) are not fetched, matching the audit's own scope. Group each result by `repository.name` into per-repo open counts — the one place this accounting is tallied, never conflated with code buckets. `/audit-fleet` is the unified reporter; `/design-sweep` is the doer. If either fetch fails outright, note `design-drift: count skipped (<reason>)`, carry the last snapshot forward unchanged, never fail the run over it. If stderr reports per-repo `ERROR` lines but still returns a partial result, use the partial count and note which repos were skipped.
+Dormant repos (`docs/fleet-scope.md`) are not fetched, matching the audit's own scope. Group each result by `repository.name` into per-repo open counts — the one place this accounting is tallied. `/audit-fleet` is the unified reporter; `/design-sweep` is the doer. If either fetch fails outright, note `design-drift: count skipped (<reason>)`, carry the last snapshot forward unchanged, never fail the run over it. If stderr reports per-repo `ERROR` lines but still returns a partial result, use the partial count and note which repos were skipped.
 
-Compose the digest as markdown (single long lines per paragraph, no hard wraps) — stdout verbatim, attached to email as `.md`, rendered to HTML for the email body in step 6:
+Compose the digest as markdown (single long lines per paragraph, no hard wraps) — stdout verbatim, attached to email as `.md`, rendered to HTML for the email body in step 6 (changes are against the previous run):
 
-- **Header:** date, counts — `E repos enumerated: N audited, M issues filed, K unchanged, L self-fix, B below-threshold, J skipped, W stale-lock, X errors`, plus `S security fixes` when any sub-agent reported non-`NONE` `Security:`, and `D design-drift / C cert-drift open`. Then a `Rate gate:` line naming the first gate decision and the pause cycles used (`Rate gate: OK 17.0% (interactive), 0 pauses` or `Rate gate: PAUSE cache_stale (unattended), 3 pauses — 9 repos skipped`). Per-bucket counts **must sum to `E`** (`accounting.enumerated`); if `accounting.balanced` is `false`, append `— ⚠️ <N> repos in no bucket`.
-- **Broken-ledger section** *(only when non-empty)*: repos in the `broken_ledgers` field — one line each naming reason and what couldn't be read (`grocery-shopping-automation: baseline 99100ac resolves to nothing — audited whole-repo, ledger re-anchored`; `local-llm-hub: ledger #31 had no readable audit-ledger block — audited whole-repo, ledger normalized`) — a recurring weekly cost, misread as organic change if omitted (fleet-config#566, #567).
-- **Per audited repo:** result line + issues filed this run (bucket → URL) + delta vs last week (`+2 since last week`) + its `Dead-code:` line (`dead-code: 7 hits, 2 confirmed`; `not confirmed (<reason>)` is printed as such, never as zero). CLEAN/SKIPPED-BY-LEDGER get a one-liner.
+- **Header:** date, counts — `E repos enumerated: N audited, P rules proposed, K unchanged, L self-fix, B below-threshold, J skipped, W stale-lock, X errors`, plus `S security fixes` when any sub-agent reported non-`NONE` `Security:`, and `D design-drift / C cert-drift open`. Then a `Rate gate:` line naming the first gate decision and the pause cycles used (`Rate gate: OK 17.0% (interactive), 0 pauses` or `Rate gate: PAUSE cache_stale (unattended), 3 pauses — 9 repos skipped`). Per-bucket counts **must sum to `E`** (`accounting.enumerated`); if `accounting.balanced` is `false`, append `— ⚠️ <N> repos in no bucket`.
+- **Broken-ledger section** *(only when non-empty)*: repos in the `broken_ledgers` field — one line each naming reason and what couldn't be read (`grocery-shopping-automation: baseline 99100ac resolves to nothing — audited whole-repo, ledger re-anchored`; `local-llm-hub: ledger #31 had no readable audit-ledger block — audited whole-repo, ledger normalized`) — a recurring cost per run, misread as organic change if omitted (fleet-config#566, #567).
+- **Rule proposals** *(always, first)*: step 4c's section verbatim — each proposed check with where it landed, and the taste drops.
+- **Gate-enforced** *(always)*: one line per audited repo naming the buckets its ratchets own, from the `Gate-enforced:` report lines (`app-launcher: duplication, stale, maintainability, glossary — gate-enforced`; `none`; `unknown (<reason>)`, never folded into either).
+- **Per audited repo:** result line + its `Dead-code:` line (`dead-code: 7 hits, 2 confirmed`; `not confirmed (<reason>)` is printed as such, never as zero). CLEAN/SKIPPED-BY-LEDGER get a one-liner.
 - **Security section** *(only when any sub-agent reported non-`NONE` `Security:`)*: one line per repo, counts + disposition only, NEVER detail — `<repo>: 1 gap self-healed, PR merged (private alert sent)` or `<repo>: 1 gap ESCALATED — branch left for manual /issue-finish`.
 - **Self-fix section** *(only when non-empty)*: repos classified `SELF-FIX` — one line each naming closed issue numbers (`website: closed #71, #64 — ledger advanced, no organic change`).
-- **Below-threshold section** *(only when non-empty)*: repos classified `SKIP_BELOW_THRESHOLD` — one line each with accumulated vs threshold weighted-LOC (`accounting-quarterly: 591/1000 weighted lines since 2026-07-04 — accumulating, not yet audited`). NOT counted toward standing backlog.
+- **Below-threshold section** *(only when non-empty)*: repos classified `SKIP_BELOW_THRESHOLD` — one line each with accumulated vs threshold weighted-LOC (`accounting-quarterly: 591/1000 weighted lines since 2026-07-04 — accumulating, not yet audited`).
 - **Skipped section:** repos skipped for dirty/off-branch/non-ff/index-lock-in-flight.
 - **Restored-untracked section** *(only when non-empty)*: one line per `restored_untracked` entry naming the paths the sync fast-forward would have deleted and put back (`automation: kept 2 live files the merge untracked — config/a.json, config/b.json`); any `kept_aside` path is named with its `stash` dir as needing a human (fleet-config#1086).
 - **Stale-lock section** *(only when non-empty)*: repos with a stranded `.git/index.lock`, one line each with verdict and age (`email-archiver: 0-byte lock 15.2d old, no git process running — repo frozen against every write; needs a human to confirm the holder is dead and remove it`). **Never** resolved by the run itself — repeats verbatim until acted on (fleet-config#667).
 - **Session-limit section** *(only when non-empty)*: repos left unaudited because the step-3 3-pause safety net was hit.
-- **New findings this week:** built strictly from the `new` counts each sub-agent reported (step 3's `Filed:` breakdown) — only bucket/URL pairs where `new > 0`. List at the top.
-- **Re-surfaced this week** *(only when non-zero)*: bucket/URL pairs where `resurfaced > 0` — a finding that was ticked as fixed and was found again (a fix that didn't hold), listed right after the new findings (fleet-config#960).
-- **Standing backlog:** single fleet-wide count — sum of every `carried` + `stale` count across every audited repo, never an item list, e.g. `14 standing findings across 5 repos, unchanged or not re-verified this run — see each repo's audit issue for detail.`
-- **New fleet assets this week:** promotion candidates added to the practices ledger this run, with `PRACTICES_LEDGER_URL`. If none: `No new fleet assets catalogued this week.`
+- **New fleet assets:** promotion candidates added to the practices ledger this run, with `PRACTICES_LEDGER_URL`. If none: `No new fleet assets catalogued this run.`
 - **Structure debt** *(always)*: the `structure.lines` from step 2, under a `Structure baseline:` heading — one line per repo (`files N (+d)  fns N (+d)  dirs N (+d)  excess N (+d)`, or `not adopted` / `unknown (<reason>)`) and the fleet total with its largest three repos. When `structure.headline` is non-null, append it to the header line (`... — structure debt grew: app-launcher`) and lead the digest with it. A shrunk or unchanged baseline is never flagged. Below those lines print `structure.near_lines` under a `Near the limit:` heading; it adds nothing to the header or the headline.
 - **Gate coverage** *(always)*: the `gate_coverage.lines` from step 2, under a `Gate coverage:` heading — one line per repo (`ratchets N (+d)  rules N (+d)  hits N (+d)` with the per-ratchet hits and the conventions rules, or `not adopted` / `unknown (<reason>)`) and the fleet total of enabled ratchets, conventions rules and baselined hits.
-- **Glossary pass** *(always)*: step 3b's `lines` verbatim under a `Glossary pass:` heading. A repo in `edited` also leads the digest.
-- **Design & cert drift:** design-drift bucket reported alongside the six code buckets but never mixed into their counts. One line with fleet-wide open total and week-over-week delta from the `design-drift-last-run-at:` baseline (`6 open design-drift across 3 apps (+2 since last week); 1 cert-drift`), then — only for repos whose count **changed** since baseline — a per-repo delta line (`home-automation: 4 (+2)`). Steady repos fold into the total, not enumerated.
+- **Design & cert drift:** one line with fleet-wide open total and delta from the `design-drift-last-run-at:` baseline (`6 open design-drift across 3 apps (+2 since the last run); 1 cert-drift`), then — only for repos whose count **changed** since baseline — a per-repo delta line (`home-automation: 4 (+2)`). Steady repos fold into the total, not enumerated.
 
-Then upsert the digest-state ledger issue with today's date, current per-repo open-audit-issue counts, **plus** the design/cert bucket counts under `design-drift-last-run-at:` (stamp today's date there too), **plus** step 2's `structure.state_lines` and `gate_coverage.state_lines` and step 3b's `state_lines` as they are. Keep the account groups distinct — bare `<name>: <count>` code lines vs `design-drift:`/`cert-drift:`-prefixed lines — never fold one into the other. Helper handles create-vs-edit, collapses strays, stamps the marker (keep `<!-- audit-fleet-digest -->` intact):
+Then (not on a dry run) upsert the digest-state ledger issue with today's date, the design/cert bucket counts under `design-drift-last-run-at:` (stamp today's date there too), **plus** step 2's `structure.state_lines` and `gate_coverage.state_lines` as they are. Helper handles create-vs-edit, collapses strays, stamps the marker (keep `<!-- audit-fleet-digest -->` intact):
 
 ```
 E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py upsert \
@@ -305,7 +290,7 @@ Capture the printed URL as `DIGEST_ISSUE_URL`, used for the comment in step 6 �
 
 ### 6. Deliver the digest
 
-Two channels: stdout (reliable, captured in app-launcher's job history) and the GitHub comment (durable record the Telegram ping links to).
+A dry run prints the digest and stops here. Two channels: stdout (reliable, captured in app-launcher's job history) and the GitHub comment (durable record the Telegram ping links to).
 
 - **stdout:** print the full markdown digest, always.
 - **GitHub comment:** post the digest on `audit-fleet digest state` in `ferraroroberto/fleet-config` (`DIGEST_ISSUE_URL` from step 5, never a hardcoded id):
@@ -337,7 +322,7 @@ Two channels: stdout (reliable, captured in app-launcher's job history) and the 
   E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/hooks/notify_complete.py \
     --kind audit \
     --comment-url "$COMMENT_URL" \
-    --summary "<N> audited, <M> issues filed, <K> unchanged"
+    --summary "<N> audited, <P> rules proposed, <K> unchanged"
   ```
 
   If `COMMENT_URL` is empty, omit `--comment-url` so the ping still goes out link-less. Silent no-op if no `telegram_chat` configured; always exits 0, never blocks/delays the finish.
@@ -349,9 +334,9 @@ One concise block: the plan line from step 2, per-repo results, where the digest
 ## Hard rules
 
 - **The ledger gate is one shared Python implementation, not prose.** Step 2's `fleet_audit_scan.py` and `/codebase-audit`'s own step 2 both call `audit_issue.py`'s `evaluate_repo` — exactly one implementation of the skip/audit/self-fix decision. Unit-tested independent of `gh`/`git` in `tests/audit/test_audit_issue.py`.
-- **Read-only on source — except a sub-agent's step-8b security self-heal** (redacted issue + auto-fix + auto-merge, gated: claim, mandatory regression test, generic artifacts, green-gate-only merge, escalate on failure). Every other write is an audit or `glossary-drift` issue, the per-repo ledger, the digest-state issue, the digest comment, or the cross-fleet practices ledger in `project-scaffolding` (the one issue-write target outside `fleet-config` — still an issue, never source).
+- **Read-only on source — except a sub-agent's step-8b security self-heal** (redacted issue + auto-fix + auto-merge, gated: claim, mandatory regression test, generic artifacts, green-gate-only merge, escalate on failure). Every other write is a `rule-proposal` issue, the per-repo ledger, the digest-state issue, the digest comment, or the cross-fleet practices ledger in `project-scaffolding`.
+- **Never file a cleanup issue.** `audit_issue.py upsert` refuses the finding kinds; do not route around it.
 - **Never disturb in-progress work.** Dirty or off-default-branch repos are skipped and reported, never stashed or force-switched.
-- **The glossary pass proposes only.** No glossary or baseline edit, in any repo; its sub-agents are `easy` tier (step 3b).
 - **One audit sub-agent per repo, `hard` tier (Opus — Claude Code only, today), through a ≤3 sliding window.** Refill as each returns. No worktrees (audits don't collide). Don't read repo source in the orchestrator.
 - **Wait for every in-flight sub-agent, same turn, always** (workflow-capabilities § Waiting inside a turn). `run_in_background: true` + ending the turn is never valid here (`fleet-config#506`); step 3's loop never returns control until the to-audit list is fully drained. `claude_progress.py` hands the CLI `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` so an in-flight task is waited on rather than killed (`fleet-config#519`) — not a licence to end the turn.
 - **A run that delivered nothing must exit non-zero.** Step 6's delivery assertion runs before the Telegram ping on every run; on failure it prints the literal `SCHEDULED-RUN-FAILED` marker, mapped by `claude_progress.py` to exit `123`.
@@ -363,10 +348,9 @@ One concise block: the plan line from step 2, per-repo results, where the digest
 ## Notes
 
 - **Why scatter-gather:** each repo's file reading is isolated in its own sub-agent context, so the orchestrator never holds the whole fleet's source at once.
-- **Why a ledger gate:** most weeks most repos are unchanged; the gate turns an unchanged repo into one `gh` + one `git` call. Commit SHA is the cache key; rubric hash (sha256 of the repo's **own** project CLAUDE.md) busts one repo's cache when its criteria change. Global `~/.claude/CLAUDE.md` is deliberately excluded — a fleet-wide re-grade is an explicit act (clear the ledgers' `last-audited-sha`), never a side effect.
-- **Self-fix-only churn is treated as unchanged:** `evaluate_repo` detects it via merged-PR `closingIssuesReferences` against managed bucket issues and advances the ledger itself, so a repo fixed only via `/cleanup-fleet` isn't re-flagged weekly (fleet-config#251).
+- **Why a ledger gate:** most runs most repos are unchanged; the gate turns an unchanged repo into one `gh` + one `git` call. Commit SHA is the cache key; rubric hash (sha256 of the repo's **own** project CLAUDE.md) busts one repo's cache when its criteria change. Global `~/.claude/CLAUDE.md` is deliberately excluded — a fleet-wide re-grade is an explicit act (clear the ledgers' `last-audited-sha`), never a side effect.
+- **Self-fix-only churn is treated as unchanged:** `evaluate_repo` detects it via merged-PR `closingIssuesReferences` against managed bucket issues and advances the ledger itself, so a repo fixed only via `/cleanup-fleet` isn't re-audited for it (fleet-config#251).
 - **A mixed PR fails closed to AUDIT, on purpose** (fleet-config#251): a PR closing a hand-filed issue alongside an audit-managed one is not recognized as self-fix, so the repo re-audits. Known limitation, not a bug.
 - **Not every non-self-fix commit re-audits immediately** (fleet-config#315): `evaluate_repo` weighs unexplained commits' `additions + deletions` by conventional branch-type (`feat`/`refactor` full weight, `fix`/`chore` partial, `docs`/`test` none — `audit_issue.py`'s `PR_TYPE_WEIGHTS`), audits once the total crosses `DEFAULT_SIGNIFICANCE_THRESHOLD` (1000). Below that, `SKIP_BELOW_THRESHOLD` leaves the ledger sha untouched (#256).
-- **Per-category trend data lives in the per-repo ledger** (`<!-- audit-snapshot -->` comments, `/codebase-audit` step 9); this fleet digest stays aggregate by design.
-- **The weekly job** lives in app-launcher (`config/jobs.json`), calls this repo's `.claude/skills/audit-fleet/run-weekly.bat`.
+- **The monthly job** lives in app-launcher (`config/jobs.json`), calls this repo's `.claude/skills/audit-fleet/run-weekly.bat`.
 - **Why a proactive gate, not a dead-man's switch** (#222 → redesigned #261, cache added in #259): the skill reads the cached session % directly and pause-waits in place instead of dying and hoping a relaunch resumes. Contract: `docs/rate-gate.md`.

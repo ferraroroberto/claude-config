@@ -1,25 +1,23 @@
 ---
 name: codebase-audit
-description: Audit a codebase's resting state against its CLAUDE.md and senior-dev standards — duplication, stale/dead code, convention drift, bugs, AI-slop bloat, doc problems — bundled into at most 7 self-assigned GitHub issues, with security gaps self-healed via a redacted issue + auto-fix. E.g. "/codebase-audit", "/codebase-audit app/", "audit the codebase", "find duplication and stale code", "check the docs against its CLAUDE.md", "review the codebase for slop", "find security gaps".
+description: Audit a codebase's resting state against its CLAUDE.md and senior-dev standards and propose a deterministic gate rule for each kind of finding, or drop it as taste — never files cleanup issues; security gaps are self-healed via a redacted issue + auto-fix. E.g. "/codebase-audit", "/codebase-audit app/", "audit the codebase", "find duplication and stale code", "check the docs against its CLAUDE.md", "review the codebase for slop", "find security gaps".
 ---
 
 # codebase-audit
 
 **Goal:** Read the codebase (or a scoped subtree) as a senior perfectionist
-developer would and surface the resting-state quality problems the diff-scoped
-reviewers (`/code-review`, `/simplify`, `/security-review`, ultrareview) never
-see — bundled into **at most 7 GitHub issues per run** for `/issue-start`.
+developer would, and turn what is found into **rule proposals**: for each kind of
+finding, either a concrete deterministic check, or "taste: drop".
 
-**Issues, not code edits — with exactly one exception.** For the seven finding
-buckets below, never edit files, commit, push, or restart anything — filing
-issues is the only side effect. The **sole** exception is a **security** finding:
-self-healed in place (redacted issue + auto-fix) — a security gap sitting in a
-public issue body until someone gets to it is itself a disclosure. That path is
-step 8b and its Hard Rule; it is scoped to security only and is never license
-to edit code for any other bucket.
+**No cleanup issues.** A model-judged read finds something new every time it is
+asked, so its findings never become a backlog: no per-repo bucket issue is created
+or extended (`audit_issue.py upsert` refuses those kinds). Nothing is edited,
+committed or restarted. The **sole** code-writing exception is a **security**
+finding: self-healed in place (redacted issue + auto-fix), step 8b and its Hard
+Rule, scoped to security only.
 
 **The seven finding buckets.** Every non-security finding belongs to exactly one
-of (security is not a checklist bucket — see step 8b):
+of (security is not one of them — see step 8b):
 
 1. **Duplication** — repeated logic, parallel implementations, copy-pasted
    blocks, two helpers doing the same thing under different names.
@@ -75,20 +73,20 @@ of (security is not a checklist bucket — see step 8b):
    fix. AI-assisted work on this fleet steadily accretes lines — be actively
    critical of volume, not just structure.
 
-One issue per non-empty bucket. **Hard cap: 7 issues per run** (one per finding
-bucket). Empty buckets are simply skipped. Findings inside an issue go on a
-checklist with `file:line` citations and a one-line fix shape. A **security**
-finding is *not* one of these seven — it never goes on a public checklist; it
-takes the self-heal path in step 8b, which may file one extra *redacted* issue
-that carries no finding detail.
+The buckets organize the reading and the evidence; they are not issues. A
+**security** finding is *not* one of these seven — it never appears in a note,
+a proposal or a report; it takes the self-heal path in step 8b.
 
 ## Arguments
 
 - No argument → audit the whole repository from its root.
-- One argument → treat as a path (relative to repo root or absolute). Scope
-  the audit to that subtree only. The rubric (CLAUDE.md) is still read
-  whole — only the *files inspected* are scoped.
-- More than one argument → tell the user only one path is accepted and stop.
+- A path (relative to repo root or absolute) → scope the audit to that subtree.
+  The rubric (CLAUDE.md) is still read whole.
+- `--dry-run` → write nothing to GitHub or the repo: no proposal issue, no ledger,
+  no security heal. Temp and proposal files are still written.
+- `--proposals <file>` → report only: write the proposals to `<file>` and file
+  none (`/audit-fleet` merges them across repos and files once).
+- Anything else → say what is accepted and stop.
 
 ## Steps
 
@@ -102,16 +100,16 @@ In parallel:
 - `git rev-parse --show-toplevel` — capture the repo root.
 - `gh repo view --json nameWithOwner -q .nameWithOwner` — confirm a GitHub
   remote is reachable, capture `OWNER/REPO`. If this fails, stop:
-  "No GitHub remote — this skill files issues, can't run without one."
+  "No GitHub remote — this skill files rule proposals, can't run without one."
 
 If a scope path was passed, resolve it against the repo root and verify it
 exists. If not, stop with a one-line error.
 
 ### 2. Ledger gate — skip if nothing changed
 
-**Whole-repo audits only.** If a scope path was passed, skip this entire step
-*and* step 9 — the ledger tracks whole-repo audits, so a scoped run always
-executes and never reads or writes the ledger.
+**Whole-repo, non-dry runs only.** With a scope path or `--dry-run`, skip this
+step *and* step 10: the ledger tracks whole-repo audits, and the gate call itself
+can write it.
 
 Before reading a single source file, check whether the repo changed since the
 last audit — **one deterministic Python call, not LLM judgment**
@@ -157,10 +155,12 @@ trailer", "tests must hit a real database", "use `.venv` not `venv`",
 "forward slashes in `settings.json` commands"). These are the inputs to
 bucket 3.
 
-**3a. Gate-enforced checks.** Run `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/gate_coverage/enforced.py <repo-root>`
-and **do not look for** any check it prints as `gate-enforced:` — the repo's gate
-fails it at ship time; the rest of that bucket is still read. `state=unknown`
-claims nothing: scan everything. Details: [reference.md](reference.md), step 3a.
+**3a. Gate-enforced buckets and checks.** Run `E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/gate_coverage/enforced.py <repo-root>`.
+A `gate-enforced-bucket:` line means the ratchet owns that bucket: **skip the whole
+bucket** and report it as gate-enforced. **Do not look for** any check printed as
+`gate-enforced:` either — the repo's gate fails it at ship time; the rest of that
+bucket is still read. `state=unknown` claims nothing: scan everything. Details:
+[reference.md](reference.md), step 3a.
 
 ### 4. Inventory the files to read
 
@@ -198,7 +198,7 @@ When you see the same pattern twice in two files, that's bucket 1
 (duplication), not two separate bucket-4 findings.
 
 **Security findings are captured on a *separate* private list — never in the
-per-bucket notes and never in a public checklist.** A security gap (an
+per-bucket notes and never in a proposal.** A security gap (an
 injection sink, a hardcoded secret, a path-traversal, a missing-authz check, an
 unsafe deserialization, credentials in a committed file, etc.) is held aside
 for the self-heal path (step 8b). Record only what the fix agent needs —
@@ -226,7 +226,7 @@ jot anything *worth preserving fleet-wide* — the inverse of a finding: (a) a
 copy, noting *where it lives*; (b) a **generalizable-convention candidate** that
 ought to propagate up to `project-scaffolding` per the global CLAUDE.md rule.
 Same materiality bar, even higher. These are **never issues and never a write to
-another repo** — surfaced in the final report only (step 10), where
+another repo** — surfaced in the final report only (step 11), where
 `/audit-fleet` collects them into the cross-fleet practices ledger. Most runs
 have zero; that is fine.
 
@@ -240,8 +240,8 @@ E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skill
 ```
 
 Its hits are **leads, not findings**: confirm each with `refs` per
-[reference.md](reference.md), step 5a before it enters the `stale` issue. Exit 3
-or `state` `not-confirmed` is reported as `not confirmed (<reason>)` in step 10,
+[reference.md](reference.md), step 5a before it counts as `stale` evidence. Exit 3
+or `state` `not-confirmed` is reported as `not confirmed (<reason>)` in step 11,
 never as "no dead code". `state` `skipped` means the repo's `[dead_code_ratchet]`
 owns these kinds (step 3a), reported as `gate-enforced (dead_code_ratchet)`.
 
@@ -251,121 +251,55 @@ owns these kinds (step 3a), reported as `gate-enforced (dead_code_ratchet)`.
 gh issue list --state open --limit 200 --json number,title,body
 ```
 
-This catches only **cross-issue** duplicates — a finding already tracked by a
-*hand-filed* issue or a *different* bucket. Do **not** drop a finding just
-because this bucket's own managed audit issue already lists it — that issue is
-the one step 8 merges into. If a finding's substance is covered by an issue
-that is **not** this bucket's managed issue (matched on title keywords + body
-content, not strict string match), **drop it** and record it as
-"skipped: dupe of #N" for the summary.
+A finding an open issue already tracks is not new evidence: drop it and record it
+as "skipped: dupe of #N".
 
-### 7. Ensure labels exist
+### 7. Verify every quote
 
-The seven bucket labels are: `duplication`, `stale`, `claude-md-drift`,
-`maintainability`, `slop`, `bug`, `documentation` — plus `security` for the
-redacted self-heal issue (step 8b). `bug` and `documentation` are GitHub
-defaults that typically already exist. For each bucket that has surviving
-findings (and `security` if step 8b fires), ensure its label exists:
-
-```
-gh label list --json name -q '.[].name'
-```
-
-For each missing label, create it (idempotent — only call for missing ones):
-
-```
-gh label create duplication       --color 'fbca04' --description 'Repeated logic across files'           || true
-gh label create stale             --color 'cfd3d7' --description 'Dead/unused code or stale references'  || true
-gh label create claude-md-drift   --color 'd876e3' --description 'Violates a CLAUDE.md convention'       || true
-gh label create maintainability   --color 'a2eeef' --description 'Modularity / clarity / structure'      || true
-gh label create slop              --color 'e99695' --description 'AI-generated bloat — volume that does not earn its keep' || true
-gh label create documentation     --color '0075ca' --description 'README / docs quality, coverage, drift' || true
-gh label create security          --color 'b60205' --description 'Self-healed security gap (detail redacted)' || true
-```
-
-### 8. Upsert one issue per non-empty bucket
-
-There is **exactly one** managed issue per (repo, bucket), reused across runs.
-You never `gh issue create` directly — the helper owns identity so a re-run can
-never spawn a duplicate. For each non-empty bucket (max 7 iterations —
-`security` is not iterated here; it takes step 8b):
-
-**1. Fetch the existing issue** for this bucket:
-
-```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py get --repo <OWNER/REPO> --kind <bucket>
-```
-
-It prints `{"number": N|null, "body": "...", "duplicates": [...]}`.
-
-**2. Build the merged body.** If `number` is `null`, write a fresh body from the
-template below. If it exists, **merge** this run's findings into the returned
-body — the issue is a *living backlog*, so:
-
-- **Preserve every already-ticked checkbox** (`- [x]`) verbatim — the user
-  fixed those; never reset them — **except when this run finds the same
-  problem again** (below): a ticked item hides a regression, so it is
-  un-ticked and tagged, never left silently ticked (fleet-config#960 B).
-- **Match by file path first.** A finding for a file already listed is the same
-  finding even if the line number moved — update the line to this run's value
-  (re-verified while reading) and keep the existing checkbox state.
-- **Tag each item's re-verification status inline — don't bury it in the run
-  log.** A stale checklist item must not read identically to a freshly
-  discovered one:
-  The four states are new, re-matched, re-surfaced (its box was `[x]`, so un-tick it, bump `last-seen` and append `_(re-surfaced <date>)_`) and not re-surfaced (keep the line, append `_(carried — not re-verified since <date>)_<!-- last-seen: <date> -->` inline, escalating to `; flag for pruning` on a second consecutive miss). The exact wording and the escalation comparison are in [reference.md](reference.md), step 8 re-verification tags; read it before merging.
-
-- **Never tick anything yourself**, and never add `Closes #` — multiple PRs may
-  chip at one audit issue without closing it. Closing is the user's call via
-  `/issue-finish` once all boxes are checked; a lane may close it only under
-  the proven-landed bar in **Hard rules** below.
-- Append a dated bullet to the `## Audit run log` section:
-  `<YYYY-MM-DD> @ <short-sha>: +A new, B carried, C not re-surfaced, D re-surfaced`.
-
-**2b. Verify every quote before filing** (fleet-config#960 A). Each new and
-re-matched finding carries ``Quote: `<verbatim text of the motivating line(s)>` ``
-(one to three lines copied from the file, joined with spaces, no backticks
-inside — see the body shape in reference.md). Write the merged body to the temp file, then:
+Write the notes to a repo-scoped temp file, one line per finding in the shape
+`- [ ] **<file>:<line>** — <what's wrong>. Quote: `<verbatim line(s)>`.` (one to
+three lines copied from the file, joined with spaces, no backticks inside), then:
 
 ```
 E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_ledger/audit_quote.py check \
   --repo-path <repo root> --body-file <tmpfile>
 ```
 
-Only `VERIFIED` findings are filed: remove every other one from the body before step 3 and list it in step 10's report as `unverified: <file>:<line> (<status>)`. The four statuses and the reason are in [reference.md](reference.md), step 8 quote-check statuses.
+Only `VERIFIED` findings are evidence. List every other one in step 11's report as
+`unverified: <file>:<line> (<status>)`; statuses are in
+[reference.md](reference.md), step 7 quote-check statuses.
 
-**3. Upsert** (creates if absent, edits if present, collapses any strays):
+### 8. Turn findings into rule proposals
+
+Read the names already proposed, and reuse one whenever it covers the same kind of
+finding — a new name for an old rule is how a proposal comes back every run:
 
 ```
-E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py upsert \
-  --repo <OWNER/REPO> --kind <bucket> --label <bucket-label> \
-  --title "audit: <bucket> findings" --body-file <tmpfile> --verify-quotes <repo root>
+E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/rule_proposals/cli.py known --repo <repo-name>
 ```
 
-`--verify-quotes` is the backstop for 2b: the helper re-runs the quote check
-and refuses the whole write (`QUOTES=unverified`, nothing written) if an
-unverified finding is still in the body.
+Group the verified findings by **kind of defect**, not by bucket or file. Each
+kind gets exactly one verdict:
 
-The helper stamps the `<!-- audit-managed: kind=<bucket> -->` marker and the
-bucket's recurrence block (from the ledger's snapshot rows; [reference.md](reference.md),
-step 8 recurrence), applies the label, prints the canonical issue URL. **Titles are stable** — no `(N
-items)` count (lives in the body), so the title never changes run to run.
+- `check` — a deterministic check would catch it: name the ratchet or conventions
+  rule it belongs in (`enforcer`), what it `matches` precisely enough to
+  implement, and the `false_positives` to expect.
+- `taste` — no check can decide it without judgment: give the `reason`. It is
+  dropped, a one-off bug included.
 
-**Body shape** for a fresh issue and the stable title style (`audit: <bucket>
-findings`, never a count) are in [reference.md](reference.md), step 8. No hard
-wraps in paragraphs; the helper prepends the marker, don't write it yourself.
-
-Use a **repo-scoped, unique** temp file so multi-line markdown isn't mangled
-by shell escaping *and* concurrent audits never clobber each other's scratch:
-`E:/tmp/audit-<owner>-<repo>-<short-sha>-<bucket>.md` (slash in `OWNER/REPO` →
-hyphen; `<short-sha>` = `git rev-parse --short HEAD`). **Never** a fixed
-`E:/tmp/audit-<bucket>.md` — `/audit-fleet`'s parallel sub-agents share
-`E:/tmp`, and a fixed name is a race.
+Write `{"proposals": [...]}` to the `--proposals` file, or to a unique temp file
+named `*.proposals.json`. `<repo-name>` and each evidence `repo` are the GitHub
+repository name from step 1, never a checkout folder's name.
+The entry shape is in [reference.md](reference.md), step 8. Names, matches and
+false-positive text can end up in a public issue: describe the pattern, never
+quote private content or name a person.
 
 ### 8b. Security findings — redacted issue + immediate self-heal
 
 **Only runs when step 5 held aside one or more security findings.** No security
-findings → skip this entire step. This is the one place the skill writes code,
-scoped to security and gated on the rules below.
+findings, or `--dry-run` → skip this entire step (a dry run reports the count
+alone). This is the one place the skill writes code, scoped to security and gated
+on the rules below.
 
 When it runs, open [security-self-heal.md](security-self-heal.md) and follow its
 six steps in order, **inline in your own agent context** — never a nested
@@ -374,110 +308,78 @@ under `/audit-fleet`. It claims the repo with `worktree_claim.py acquire
 <repo-root> --force-worktree` and works only in the printed `WORKTREE=`. No test
 surface, or a red gate → escalate, never merge blind. Invariants: **Hard rules**.
 
-### 9. Update the ledger
+### 9. File the proposals
 
-**Whole-repo audits only** — skip if a scope path was passed. It runs on
-**every** non-skipped path, including a clean pass that filed zero issues, so an
-unchanged repo is correctly skipped next time.
+Skip with `--proposals`, dry run or not. With `--dry-run` alone, add `--dry-run` (reads existing
+proposals, prints what would be filed, writes nothing).
 
-One command does the whole write — **never hand-author the ledger block, and
-never record the working checkout's commit**:
+```
+E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/rule_proposals/cli.py file \
+  --proposals <file>
+```
+
+It merges by name, routes each `check` to project-scaffolding (evidence in several
+repos) or the owning repo, skips a name already proposed or ever closed, and opens
+at most three new `rule-proposal` issues. Copy its section into the report. Exit 1
+or 2 is reported with its output, never as filed.
+
+### 10. Update the ledger
+
+**Whole-repo, non-dry runs only.** It runs on every non-skipped path, a clean pass
+included, so an unchanged repo is skipped next time.
 
 ```
 E:/automation/fleet-config/.venv/Scripts/python.exe C:/Users/rober/.claude/skills/_lib/audit_issue.py ledger-write \
   --repo <OWNER/REPO> --repo-path <REPO_PATH>
 ```
 
-Capture the ledger issue URL it prints. A non-zero exit → leave the ledger
-unchanged and say so in the run report. Then post the counts-only
-`<!-- audit-snapshot -->` comment to that URL (a post failure is non-fatal);
-these rows feed bucket recurrence (`audit_issue.py recurrence`). Why
-hand-authoring and recording the checkout tip each broke real audits, and the
-snapshot table's exact shape: [reference.md](reference.md), step 9.
+**Never hand-author the ledger block, and never record the working checkout's
+commit.** A non-zero exit → leave the ledger unchanged and say so in the report.
+Why both broke real audits: [reference.md](reference.md), step 10.
 
-### 10. Final report
+### 11. Final report
 
-Print one summary table and stop — its exact shape, and what each column means
-to `/audit-fleet`, is in [reference.md](reference.md), step 10. The
-`new`/`carried`/`stale` columns reuse step 8's counts, never recomputed; the
-security line is a count + disposition only, never finding detail.
+Print one summary and stop — its exact shape is in [reference.md](reference.md),
+step 11. The security line is a count + disposition only, never finding detail.
 
-If every bucket was empty after dedupe, say so explicitly: `No actionable
+If nothing survived verification and dedupe, say so explicitly: `No actionable
 findings. Codebase passes the audit.` — and stop.
 
 ## Hard rules
 
-- **Materiality bar — applies to ALL SEVEN buckets.** Before filing, ask:
+- **Never file a cleanup issue.** No bucket issue, no checklist, no hand-run
+  `gh issue create`. The only issues a run may open are the helper's
+  `rule-proposal` issues (step 9) and the step-8b redacted `security` one.
+- **Materiality bar — applies to ALL SEVEN buckets.** Before noting a finding, ask:
   *"Would a senior, perfectionist developer agree this is worth a future
-  developer's time to fix?"* Hesitate more than a second → drop it. Empty
-  buckets are the **right answer** when there's no material rot —
-  `No actionable findings. Codebase passes the audit.` is a successful run.
-  **Do not file findings to look thorough**; bias toward *fewer*. Bucket 5
-  (bugs): only what you'd bet money on — false positives erode trust in the
-  whole skill. Bucket 6 (documentation): only *headline, user-facing*
-  surfaces — a shipped command, config knob, or setup step a new reader would
-  hit — not an internal helper, a single stale sentence, or a section already
-  changing from in-flight work. Bucket 7 (slop): only bloat a senior dev would
-  actually delete — a materially oversized implementation or a whole unused
-  abstraction, not "this could be two lines shorter." Bugs and documentation
-  historically re-surface low-value findings, so hold both to a stricter bar
-  than the others.
+  developer's time?"* Hesitate more than a second → drop it. Bucket 5 (bugs):
+  only what you'd bet money on. Bucket 6 (documentation): only *headline,
+  user-facing* surfaces. Bucket 7 (slop): only bloat a senior dev would actually
+  delete. A run with no proposals is a successful run.
+- **A `check` must be implementable.** If the rule cannot be stated as something a
+  script decides from the tree, it is `taste`.
 - **Never edit files — except the security self-heal (step 8b)**, gated on its
   own rules (claim the repo, mandatory regression test, generic artifacts,
-  auto-merge only on a green gate, escalate rather than merge blind). Never a
-  reason to patch a duplication, slop, bug, or any other bucket's finding.
+  auto-merge only on a green gate, escalate rather than merge blind).
 - **Promotion candidates never become issues or foreign-repo writes.** They are
   the inverse of a finding (an asset to preserve, not rot to fix), surfaced in
   the final report only. Filing or cataloguing them is `/audit-fleet`'s job.
-- **Cap is 7 issues per run, period** (one per finding bucket). Don't split a
-  bucket into multiple issues. A bucket with 30 findings → one issue with 30
-  checklist items; the user triages via `/issue-start`. The step-8b redacted
-  `security` issue is separate from this cap (it carries no findings and closes
-  as soon as its fix merges) and is rare.
-- **Security is self-healed, never publicly detailed (step 8b).** A security
-  finding never goes on a public checklist. Invariants: a redacted issue (no
-  class, file, line, or description); one branch fixing every gap in the repo;
-  a mandatory regression test; generic commit/PR/test text; auto-merge only on
-  a green gate including that test; a private `--kind security` review alert;
-  escalation-not-blind-merge on any failure.
-- **One managed issue per (repo, bucket) — the helper owns identity.**
-  Never `gh issue create` / `gh issue edit` a managed issue by hand; always go
-  through `skills/_lib/audit_issue.py` (`get` then `upsert`). It reuses the one
-  issue, merges into it, and collapses strays. Hand-rolling a create is what
-  spawned duplicates.
-- **Never auto-tick an audit issue; close one only on proof.** It's a living
-  backlog; multiple PRs may chip at it. Checking boxes stays the user's call.
-  A lane **may** close an audit issue (Roberto's standing authorization,
-  2026-09-12) only when **every** finding is proven already landed on `main`
-  by directly reading the code at a named SHA — never from a PR description, a
-  changelog, or an earlier session's log — with that proof recorded per finding
-  in the close comment. One unproven or still-open finding means do not close:
-  fix it, or report it and leave the issue open. Never manufacture a change to
-  justify a close, and never hand-edit the managed body's checkboxes (the body
-  belongs to `audit_issue.py`; hand edits spawn duplicates).
-- **The ledger snapshot comment is counts-only telemetry.** Step 9's
-  per-category *count* row (`<!-- audit-snapshot -->`) must **never** carry
-  finding text, file paths, or fix shapes — those live in the bucket issues, the
-  single source of truth for *what* was found. Counts are derived (recomputed
-  each run, append-only, never hand-edited), so the snapshot can't drift into a
-  second authoritative store. A comment-post failure is non-fatal.
-- **Cross-issue dedupe still applies.** Drop a finding already covered by a
-  *different* (hand-filed or other-bucket) open issue; record it as
-  "skipped: dupe of #N".
-- **Citations or it didn't happen.** Every finding must point at a real
-  `file:line` **and quote the line(s) it is about**, verbatim, checked by
-  `audit_quote.py` in step 8 (2b). A finding that cannot quote is reported as
-  unverified and not filed. "Lots of duplication in the auth module" is not a
-  finding.
+- **Security is self-healed, never publicly detailed (step 8b).** Invariants: a
+  redacted issue (no class, file, line, or description); one branch fixing every
+  gap in the repo; a mandatory regression test; generic commit/PR/test text;
+  auto-merge only on a green gate including that test; a private
+  `--kind security` review alert; escalation-not-blind-merge on any failure.
+- **Citations or it didn't happen.** Every piece of evidence points at a real
+  `file:line` whose quoted line `audit_quote.py` verified (step 7).
 - **Don't audit `node_modules/`, `.venv/`, `dist/`, generated code, or
-  vendored third-party trees.** `git ls-files` already excludes most of
-  this.
-- **One label per issue** (the bucket label). Don't stack multiple type
-  labels.
-- **No AI attribution in the issue body or any commit.** (Per global
-  CLAUDE.md.)
-- **No hard-wrap in issue body paragraphs.** (Per global CLAUDE.md —
-  rendered markdown.)
+  vendored third-party trees.** `git ls-files` already excludes most of this.
+- **Issues already open stay as they are.** `/cleanup-fleet` drains them; this
+  skill never ticks, edits or closes one. A lane may close an audit issue
+  (Roberto's standing authorization, 2026-09-12) only when **every** finding is
+  proven already landed on `main` by directly reading the code at a named SHA,
+  with that proof recorded per finding in the close comment.
+- **No AI attribution** in an issue body or commit, and **no hard-wrapped**
+  issue paragraphs (per global CLAUDE.md).
 
 ## What's NOT a finding
 
@@ -491,13 +393,11 @@ are.
 
 ## Notes
 
-- Read-only by design for the seven buckets: "find problems" stays separate
-  from "fix problems" (`/issue-start` → `/simplify` / manual). The project's
-  CLAUDE.md is the bucket-3 rubric; no file, bucket 3 is empty.
+- Read-only by design for the seven buckets. The project's CLAUDE.md is the
+  bucket-3 rubric; no file, bucket 3 is empty.
 - **Not a deep security audit, pentest or performance audit.** Security is
   limited to gaps that surface in a resting-state read (an obvious injection
   sink, a committed secret, a missing authz check), self-healed via step 8b,
   never filed publicly. `/security-review` is the diff-scoped reviewer.
-- Step 2's four decisions and step 6's dedupe are one Python function
-  (`evaluate_repo`), never LLM judgment. The `audit-meta` ledger label keeps it
-  out of `/issue-start`'s issue picker.
+- Step 2's four decisions are one Python function (`evaluate_repo`), never LLM
+  judgment. The `audit-meta` ledger label keeps it out of `/issue-start`'s picker.

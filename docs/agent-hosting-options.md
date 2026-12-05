@@ -19,7 +19,7 @@ This fleet is option B: one Windows tower with a fast CPU, a local GPU (Whisper,
 | --- | --- | --- |
 | Standing room | A long-lived interactive session (a tmux pane, a launcher terminal) that a human or a bot types into. | Back-and-forth work where context should carry over. |
 | Fresh lane | A new session per task, started with a written brief and closed when the task ships. | Issue work: clean context, easy to run in parallel, easy to audit. |
-| Headless call | A one-shot `claude -p` run with no human, usually on a schedule. | Weekly audits, reports, maps. It must finish inside its own turn, because nothing resumes it. |
+| Headless call | A one-shot `claude -p` run with no human, usually on a schedule. | Scheduled audits, reports, maps. It must finish inside its own turn, because nothing resumes it. |
 | Sub-agent or fork | A helper started from inside a session that reports back to it. | Parallel research or review inside one task. Its brief must be explicit, since it inherits nothing it is not given. |
 | Chat front door | A bot (a chat product, Telegram, the launcher Board chat) that turns plain words into one of the patterns above. | Steering from a phone. The bot should dispatch work, not do the coding. |
 

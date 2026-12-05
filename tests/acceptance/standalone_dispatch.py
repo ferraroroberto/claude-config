@@ -38,6 +38,9 @@ _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
      "the cross-session miner reads only changed logs after the first run, flags a "
      "signature at three sessions in thirty days, counts an unrecognised log as "
      "unmeasured, and puts only counts and signatures on the page"),
+    ("rule_proposals", "audit/test_rule_proposals.py",
+     "what the audits file instead of cleanup issues -- one issue per rule name, "
+     "closed never refiled, capped, dry run writes nothing"),
     ("audit_issue", "audit/test_audit_issue.py",
      "the helper's marker / title-adoption / keep-close logic is testable "
      "on its own"),

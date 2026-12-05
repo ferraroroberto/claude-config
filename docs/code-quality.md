@@ -129,7 +129,7 @@ Reference: [comment ratchet](https://github.com/ferraroroberto/project-scaffoldi
 
 ### Instruction files
 
-Runs the deterministic rules of the weekly prompt audit over `CLAUDE.md`, `AGENTS.md`, rules files and every `SKILL.md`: pressure wording in capitals, forced re-check lines, reasoning scripts written for older models, size caps (200 lines for a `CLAUDE.md`, 500 for a skill body), skill-description limits, contradictions inside one file, vendor names in agent-neutral text, and backslash paths in skills. Optional file-shape rules cover a CI-expectations section, an `AGENTS.md` that is a pointer rather than a copy, a root `CLAUDE.md` line budget, and text a `CLAUDE.md` repeats from `docs/`. Why: an instruction file is loaded into every session, so growth and drift cost everywhere, and a finding the weekly audit would file is cheaper refused at ship time. The fix is to delete the line, shorten it, or replace repeated text with a pointer to the doc that owns it.
+Runs the deterministic rules of the prompt audit over `CLAUDE.md`, `AGENTS.md`, rules files and every `SKILL.md`: pressure wording in capitals, forced re-check lines, reasoning scripts written for older models, size caps (200 lines for a `CLAUDE.md`, 500 for a skill body), skill-description limits, contradictions inside one file, vendor names in agent-neutral text, and backslash paths in skills. Optional file-shape rules cover a CI-expectations section, an `AGENTS.md` that is a pointer rather than a copy, a root `CLAUDE.md` line budget, and text a `CLAUDE.md` repeats from `docs/`. Why: an instruction file is loaded into every session, so growth and drift cost everywhere, and a finding the weekly audit would file is cheaper refused at ship time. The fix is to delete the line, shorten it, or replace repeated text with a pointer to the doc that owns it.
 
 Reference: [instruction ratchet](https://github.com/ferraroroberto/project-scaffolding/blob/main/docs/instruction-ratchet.md).
 
@@ -227,13 +227,13 @@ The acceptance run also holds checks that are not baselines because they have no
 
 ## Scheduled audits
 
-Some quality questions need judgment (is this duplication, is this code stale, does this prompt follow the vendor guidance). Those run weekly and unattended, and file deduplicated issues rather than failing a change. Each is read-only except for filing issues:
+Some quality questions need judgment (is this duplication, is this code stale, does this prompt follow the vendor guidance). Those run on a schedule and unattended. The two model-judged ones, the codebase audit and the prompt audit, run monthly and only **propose gate rules**: a model finds something new every time it is asked, so filing its findings as cleanup work never converges.
 
-- **Codebase audit** ([`docs/skills/codebase-audit.md`](skills/codebase-audit.md)) across every repo ([`docs/skills/audit-fleet.md`](skills/audit-fleet.md)): duplication, stale and dead code, drift from the project's own instructions, maintainability, bloat, bugs and documentation, bundled into at most seven issues per repo. A security gap is fixed in place with a redacted issue and a regression test, never filed as a public checklist.
+- **Codebase audit** ([`docs/skills/codebase-audit.md`](skills/codebase-audit.md)) across every repo ([`docs/skills/audit-fleet.md`](skills/audit-fleet.md)): reads duplication, stale and dead code, drift from the project's own instructions, maintainability, bloat, bugs and documentation, skipping the buckets a ratchet owns, and proposes a deterministic check for each kind of finding or drops it as taste. A security gap is fixed in place with a redacted issue and a regression test, never filed publicly.
 - **Prompt audit** ([`docs/skills/prompt-audit.md`](skills/prompt-audit.md)): every instruction file against the vendors' current prompting guidance, after first checking whether those guides changed.
 - **Context audit**, **design sweep**, **performance sweep**, **end-to-end suite audit** ([`docs/skills/context-audit.md`](skills/context-audit.md), [`docs/skills/design-sweep.md`](skills/design-sweep.md), [`docs/skills/perf-sweep.md`](skills/perf-sweep.md), [`docs/skills/e2e-audit.md`](skills/e2e-audit.md)): always-on context size, design-system drift, phone load speed against budgets, and test-suite bloat.
 
-The pattern is a loop. An audit finds a class of problem by judgment; when the class is mechanical, it is promoted to a ratchet, which then stops the next occurrence at ship time, and the audit stops finding it.
+The pattern is a loop. An audit finds a class of problem by judgment; when the class is mechanical, it is proposed as a rule, promoted to a ratchet once accepted, which then stops the next occurrence at ship time, and the audit stops reading for it.
 
 ## Adding a new check
 
@@ -291,7 +291,7 @@ The manual steps below are what those scripts automate.
 - A hook or CI check that refuses secrets and attribution trailers in commits and pull-request bodies.
 - The PR-body checker and the gate-evidence helper, which together stop "tests pass" from being a claim.
 - A drift check over the `[vendored]` table, once more than one repository copies the scripts.
-- A weekly audit job for the questions only judgment can answer, filing issues rather than failing builds.
+- A monthly audit job for the questions only judgment can answer, proposing gate rules rather than failing builds or filing cleanup work.
 
 **Leave behind:**
 

@@ -43,16 +43,6 @@ from .coverage import (
 )
 from .dedup import dedup
 from .digest import partition_run, provisional_rules, render_digest, render_ping
-from .drift import (
-    DRIFT_KIND,
-    DRIFT_LABEL,
-    DRIFT_LABEL_COLOR,
-    DRIFT_LABEL_DESC,
-    DRIFT_TITLE,
-    OWNER,
-    drift_items,
-    merge_drift,
-)
 from .evals import fold as fold_evals
 from .evals import latest_two, skill_cases
 from .inventory import Entry, _read, inventory, kind_of, sections
@@ -67,12 +57,13 @@ from .ledger import (
     render_ledger_body,
 )
 from .lint import hit_detail, hits_line, lint_entry, mcp_vocabulary
+from .proposals import proposal_skeleton
 from .rules import parse_rules
 from .sources import diff_source
 from .state import load_state, save_state, source_due
 
-# `gh` call timeouts (seconds), stated bounds rather than measured ones, so an unattended weekly run
-# cannot hang on one call. GH_QUICK_TIMEOUT_S covers issue reads and the one-shot label create;
+# `gh` call timeouts (seconds), stated bounds rather than measured ones, so an unattended run
+# cannot hang on one call. GH_QUICK_TIMEOUT_S covers issue reads;
 # GH_WRITE_TIMEOUT_S is doubled for issue create/comment, which upload a body file.
 GH_QUICK_TIMEOUT_S = 60
 GH_WRITE_TIMEOUT_S = 120
@@ -80,66 +71,24 @@ GH_WRITE_TIMEOUT_S = 120
 
 # ---- CLI ------------------------------------------------------------------------
 
-def cmd_drift(args: argparse.Namespace, cfg: dict) -> int:
+def cmd_propose(args: argparse.Namespace, cfg: dict) -> int:
     run = json.loads(Path(args.run).read_text(encoding="utf-8"))
-    if not run.get("scan_ran"):
-        print("DRIFT=none|reason=scan not run — nothing to file")
-        return 0
-    rules = parse_rules(RULES_MD.read_text(encoding="utf-8"))
-    repos = _repos(args)
-    master, lite = _master_and_lite(repos)
-    parts = partition_run(run)
-    all_findings = [dict(f) for f in parts["findings"]]
-    # R-44: eval regressions the fold-in found, filed like any judged finding.
-    all_findings += [dict(f) for f in (run.get("evals") or {}).get("findings", [])
+    entries: list = []
+    held: list = []
+    if run.get("scan_ran"):
+        rules = parse_rules(RULES_MD.read_text(encoding="utf-8"))
+        master, lite = _master_and_lite(_repos(args))
+        findings = [dict(f) for f in partition_run(run)["findings"]]
+        # R-44: eval regressions the fold-in found, proposed like any judged finding.
+        findings += [dict(f) for f in (run.get("evals") or {}).get("findings", [])
                      if f.get("verdict") in ("violation", "consider")]
-    entries = {e.key: e.text for e in inventory(repos, cfg.get("audiences", {}))}
-    provisional = provisional_rules(rules, cfg.get("sources", {}), run.get("sources", []))
-    per_repo = drift_items(all_findings, rules, entries, master, lite, provisional)
-    judged = set(parts["judged"])
-    shas = {p["PLAN"]: p.get("sha", "") for p in parts["plan"] if p.get("sha", "") != "unmeasured"}
-    unmeasured = {(f["path"], f["rule"]) for f in parts["unmeasured_rules"]}
-    date = args.date or dt.date.today().isoformat()
-    rubric = run.get("rubric") or rules_rubric()
-    targets = sorted(set(per_repo) | {k.split("/", 1)[0] for k in judged})
-    failed = 0
-    for repo in targets:
-        slug = f"{OWNER}/{repo}"
-        try:
-            got = json.loads(_audit_issue("get", "--repo", slug, "--kind", DRIFT_KIND))
-        except Exception as exc:  # one repo degrades, never the run
-            print(f"DRIFT={repo}|error={clean(str(exc))[:200]}")
-            failed += 1
-            continue
-        existing = got.get("body") or ""
-        fresh = per_repo.get(repo, [])
-        if not fresh and not existing:
-            continue
-        body, c = merge_drift(existing, fresh, judged, unmeasured, rules, date, rubric, shas)
-        if not (c["new"] or c["matched"] or c["not_resurfaced"] or c["rule_changed"]):
-            continue  # nothing this run could say about the repo: leave the issue untouched
-        line = (f"|tier={c['tier']}|open={c['open']}|new={c['new']}|matched={c['matched']}"
-                f"|kept={c['kept']}|not_resurfaced={c['not_resurfaced']}|rule_changed={c['rule_changed']}")
-        if args.dry_run:
-            print(f"DRIFT={repo}|issue={'#' + str(got['number']) if got.get('number') else 'new'}{line}|dry-run")
-            print(body)
-            continue
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", newline="") as fh:
-            fh.write(body)
-            tmp = fh.name
-        try:
-            git_run.run_gh(["label", "create", DRIFT_LABEL, "--repo", slug, "--color", DRIFT_LABEL_COLOR,
-                            "--description", DRIFT_LABEL_DESC], timeout=GH_QUICK_TIMEOUT_S)  # exists already -> harmless failure
-            url = _audit_issue("upsert", "--repo", slug, "--kind", DRIFT_KIND, "--label", DRIFT_LABEL,
-                               "--title", DRIFT_TITLE, "--body-file", tmp).strip()
-            print(f"DRIFT={repo}|issue={url}{line}")
-        except Exception as exc:
-            print(f"DRIFT={repo}|error={clean(str(exc))[:200]}")
-            failed += 1
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-    print(f"DRIFT_RUN=repos={len(targets)}|failed={failed}", file=sys.stderr)
-    return 1 if failed else 0
+        provisional = provisional_rules(rules, cfg.get("sources", {}), run.get("sources", []))
+        entries, held = proposal_skeleton(findings, rules, master, lite, provisional)
+    # runtime-write-exempt: the caller names this run's proposal file
+    Path(args.out).write_text(json.dumps({"proposals": entries}, indent=2) + "\n", encoding="utf-8")
+    print(f"PROPOSE={'ok' if run.get('scan_ran') else 'scan-not-run'}|undecided={len(entries)}"
+          f"|held={','.join(held) or 'none'}|out={args.out}")
+    return 0
 
 
 
@@ -570,10 +519,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     pg = sub.add_parser("ping")
     pg.add_argument("--run", required=True)
     pg.add_argument("--comment-url", required=True, help="the LEDGER_COMMENT= URL that proves delivery")
-    dr = sub.add_parser("drift")
-    dr.add_argument("--run", required=True)
-    dr.add_argument("--date", default=None)
-    dr.add_argument("--dry-run", action="store_true", help="read the existing issues, print the bodies, write nothing")
+    pr = sub.add_parser("propose")
+    pr.add_argument("--run", required=True)
+    pr.add_argument("--out", required=True, help="the proposal file to write, every verdict undecided")
     args = ap.parse_args(argv)
 
     cfg = load_toml()
@@ -601,8 +549,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.action == "comment" and not args.body_file:
             ap.error("ledger comment needs --body-file")
         return cmd_ledger(args, cfg)
-    if args.cmd == "drift":
-        return cmd_drift(args, cfg)
+    if args.cmd == "propose":
+        return cmd_propose(args, cfg)
     if args.cmd == "ping":
         return cmd_ping(args, cfg)
     return cmd_digest(args, cfg)

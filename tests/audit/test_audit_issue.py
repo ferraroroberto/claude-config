@@ -524,12 +524,7 @@ except SystemExit:
 # put an unreadable ledger on GitHub.
 _seen: list[str] = []
 _orig_upsert = ai._upsert_issue
-_orig_fetch_rows = ai._fetch_snapshot_rows
 try:
-    # A not-recurring history, so bucket upserts stay offline and add no block
-    # (recurrence stamping has its own checks, fleet-config#1513).
-    _zero_row = {"run": "2026-01-01", "sha": "0", "counts": {k: 0 for k in ai.SNAPSHOT_COLUMNS.values()}}
-    ai._fetch_snapshot_rows = lambda repo: ([_zero_row], None)
     ai._upsert_issue = lambda repo, kind, title, body, label, reopen=False: (
         _seen.append(body), "url"
     )[1]
@@ -544,7 +539,7 @@ try:
         except SystemExit:
             check(_seen == [], "cmd_upsert: refuses to write an unparseable ledger")
         # Non-ledger kinds are markdown, not a machine contract — passed through.
-        ai.cmd_upsert("ferraroroberto/x", "bug", "audit: bug findings", "free prose", None)
+        ai.cmd_upsert("ferraroroberto/x", "design-drift", "audit: design-drift findings", "free prose", None)
     check(_seen == ["free prose"], "cmd_upsert: non-ledger bodies are passed through untouched")
 
     # --verify-quotes (fleet-config#960): the whole write is refused when a
@@ -556,18 +551,38 @@ try:
         _absent = _good + "- [ ] **m.py:2** — made up. Quote: `never there`. Fix: n/a.\n"
         _seen.clear()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            ai.cmd_upsert("ferraroroberto/x", "bug", "audit: bug findings", _good, None, verify_quotes=_qd)
+            ai.cmd_upsert("ferraroroberto/x", "design-drift", "audit: design-drift findings", _good, None, verify_quotes=_qd)
             check(_seen == [_good], "upsert --verify-quotes: a present, whitespace-differing quote is written")
             _seen.clear()
             try:
-                ai.cmd_upsert("ferraroroberto/x", "bug", "audit: bug findings", _absent, None, verify_quotes=_qd)
+                ai.cmd_upsert("ferraroroberto/x", "design-drift", "audit: design-drift findings", _absent, None, verify_quotes=_qd)
                 check(False, "upsert --verify-quotes: an absent quote refuses the write")
             except SystemExit as _exc:
                 check(_seen == [] and "QUOTES=unverified count=1" in str(_exc),
                       "upsert --verify-quotes: an absent quote refuses the write, nothing is written")
 finally:
     ai._upsert_issue = _orig_upsert
-    ai._fetch_snapshot_rows = _orig_fetch_rows
+
+# A model-judged audit never converges, so no skill's prose is trusted to stop
+# filing: the helper refuses every finding kind, new issue or open one alike.
+check(set(ai.PROPOSE_ONLY_KINDS) == {"duplication", "stale", "claude-md-drift", "maintainability", "slop", "bug",
+                                     "documentation", "prompt-drift", "glossary-drift"},
+      "PROPOSE_ONLY_KINDS: the audit and prompt-audit finding kinds, never security")
+_wrote: list = []
+_orig_gh_calls = (ai.gh, ai._run)
+try:
+    ai.gh = lambda args, _retried=False: _wrote.append(args)
+    ai._run = lambda args: _wrote.append(args)
+    for _kind in ai.PROPOSE_ONLY_KINDS:
+        for _dry in (False, True):
+            try:
+                ai.cmd_upsert("o/r", _kind, f"audit: {_kind} findings", "## Findings\n", _kind, dry_run=_dry)
+                check(False, f"upsert refuses the {_kind} kind (dry_run={_dry})")
+            except SystemExit as _exc:
+                check(str(_exc).startswith(f"FILING=refused kind={_kind}:"), f"upsert refuses the {_kind} kind (dry_run={_dry})")
+    check(_wrote == [], f"a refused upsert makes no gh call (got {_wrote})")
+finally:
+    ai.gh, ai._run = _orig_gh_calls
 
 # ---- cleanup-deferred: open/closed state carries the signal (fleet-config#642) ----
 # A tracking issue left open saying "nothing deferred" is a zombie, so an empty
@@ -683,18 +698,18 @@ finally:
 
 
 # The write path that poisoned the real ledgers was not code — it was
-# /codebase-audit's step 9 prose telling the agent to record `git rev-parse
+# /codebase-audit's ledger-step prose telling the agent to record `git rev-parse
 # HEAD` and to compose the block by hand. Guard the prose too, or the helpers
 # above are one doc edit from moot.
 
-_step9 = (Path(__file__).resolve().parent.parent.parent / "skills" / "codebase-audit" / "SKILL.md").read_text(
-    encoding="utf-8").split("### 9. Update the ledger", 1)[-1].split("\n### ", 1)[0]
-check("git rev-parse HEAD" not in _step9,
-      "codebase-audit SKILL.md step 9: never instructs recording the checkout HEAD")
-check("audit_issue.py ledger-write" in _step9,
-      "codebase-audit SKILL.md step 9: writes the ledger through the one helper that owns sha + marker")
-check("--kind ledger" not in _step9,
-      "codebase-audit SKILL.md step 9: never hand-authors a ledger body for a generic upsert")
+_ledger_step = (Path(__file__).resolve().parent.parent.parent / "skills" / "codebase-audit" / "SKILL.md").read_text(
+    encoding="utf-8").split("### 10. Update the ledger", 1)[-1].split("\n### ", 1)[0]
+check("git rev-parse HEAD" not in _ledger_step,
+      "codebase-audit SKILL.md ledger step: never instructs recording the checkout HEAD")
+check("audit_issue.py ledger-write" in _ledger_step,
+      "codebase-audit SKILL.md ledger step: writes the ledger through the one helper that owns sha + marker")
+check("--kind ledger" not in _ledger_step,
+      "codebase-audit SKILL.md ledger step: never hand-authors a ledger body for a generic upsert")
 
 # Same class of doc bug in /audit-fleet's step 4b (fleet-config#681): it told
 # the agent "never a fixed shared name" and then gave a fixed shared name as
@@ -754,142 +769,15 @@ check(os.path.exists(_probe),
 os.unlink(_probe)
 
 
-# ---- bucket recurrence from audit snapshots (fleet-config#1513) -------------
+# ---- the recurrence stamp on bucket issues still open ------------------------
 
-_SNAP_HDR = ("| run | sha | dup | stale | drift | maint | slop | bug | doc | total | sec |\n"
-             "|-----|-----|-----|-------|-------|-------|------|-----|-----|-------|-----|\n")
-
-
-def _snap(run, dup, stale=0, drift=0, maint=0, slop=0, bug=0, doc=0, blank=False):
-    total = dup + stale + drift + maint + slop + bug + doc
-    gap = "\n" if blank else ""
-    return (f"<!-- audit-snapshot -->\n{gap}{_SNAP_HDR}"
-            f"| {run} | abc1234 | {dup} | {stale} | {drift} | {maint} | {slop} | {bug} | {doc} | {total} | 0 |\n")
-
-
-_p = ai.parse_snapshot(_snap("2026-10-07", 4, stale=4, maint=2, doc=3))
-check(_p is not None and _p["run"] == "2026-10-07" and _p["counts"]["duplication"] == 4
-      and _p["counts"]["documentation"] == 3, "parse_snapshot: canonical table maps columns to kinds")
-check(ai.parse_snapshot(_snap("2026-10-07", 1, blank=True)) is not None,
-      "parse_snapshot: a blank line between marker and table still parses")
-check(ai.parse_snapshot(_snap("2026-10-07", 1).replace("\n", "\r\n")) is not None,
-      "parse_snapshot: CRLF body parses")
-_reordered = ("<!-- audit-snapshot -->\n| sha | run | doc | bug | slop | maint | drift | stale | dup | total | sec |\n"
-              "|-|-|-|-|-|-|-|-|-|-|-|\n| abc | 2026-10-07 | 9 | 0 | 0 | 0 | 0 | 0 | 5 | 14 | 0 |\n")
-_pr2 = ai.parse_snapshot(_reordered)
-check(_pr2 is not None and _pr2["counts"]["duplication"] == 5 and _pr2["counts"]["documentation"] == 9,
-      "parse_snapshot: cells map by header name, not position")
-check(ai.parse_snapshot(_snap("2026-10-07", 1).replace("| 1 |", "| x |", 1)) is None,
-      "parse_snapshot: a non-integer bucket cell is malformed (None), never a guessed zero")
-check(ai.parse_snapshot(_snap("2026-10-07", 1).replace("| doc ", "| docs ")) is None,
-      "parse_snapshot: a missing bucket column is malformed")
-check(ai.parse_snapshot(_snap("last week", 1)) is None, "parse_snapshot: a non-ISO run date is malformed")
-check(not ai.is_snapshot("As noted, `<!-- audit-snapshot -->` comments carry counts.\n" + _SNAP_HDR),
-      "is_snapshot: a comment that only quotes the marker is ignored")
-
-
-def _c(body, created):
-    return {"body": body, "created_at": created}
-
-
-_rows = ai.snapshot_rows([
-    _c(_snap("2026-10-15", 7, stale=4, maint=1, slop=2, bug=1, doc=2), "2026-10-15T09:00:00Z"),
-    _c("unrelated self-fix comment", "2026-10-10T00:00:00Z"),
-    _c(_snap("2026-10-07", 4, stale=4, maint=2, doc=3), "2026-10-07T04:00:00Z"),
-])
-check(len(_rows) == 2 and _rows[0]["run"] == "2026-10-07", "snapshot_rows: filters non-snapshots, orders by run")
-_r = ai.bucket_recurrence(_rows)
-check(_r["state"] == "ok" and _r["buckets"]["duplication"] == {"state": "recurring", "counts": [4, 7]},
-      "bucket_recurrence: non-zero twice is recurring")
-check(_r["buckets"]["stale"]["state"] == "recurring" and _r["buckets"]["documentation"]["state"] == "recurring",
-      "bucket_recurrence: steady and shrinking non-zero counts still recur")
-check(_r["buckets"]["slop"]["state"] == "not-recurring" and _r["buckets"]["claude-md-drift"]["state"] == "not-recurring",
-      "bucket_recurrence: 0->2 and 0->0 are not recurring")
-_r20 = ai.bucket_recurrence(ai.snapshot_rows([_c(_snap("2026-10-01", 2), "a"), _c(_snap("2026-10-08", 0), "b")]))
-check(_r20["buckets"]["duplication"]["state"] == "not-recurring", "bucket_recurrence: 2->0 is not recurring")
-check(set(_r["buckets"]) == set(ai.SNAPSHOT_COLUMNS.values()) and "security" not in _r["buckets"],
-      "bucket_recurrence: reports all seven snapshot buckets, never security")
-
-_one = ai.bucket_recurrence(ai.snapshot_rows([_c(_snap("2026-10-07", 4), "a")]))
-check(_one["state"] == "unknown" and _one["reason"] == "insufficient-history"
-      and all(b["state"] == "unknown" for b in _one["buckets"].values()),
-      "bucket_recurrence: fewer than two rows is unknown, never not-recurring")
-_bad = ai.bucket_recurrence(ai.snapshot_rows([
-    _c(_snap("2026-10-01", 3), "2026-10-01T00:00:00Z"),
-    _c(_snap("2026-10-07", 4), "2026-10-07T00:00:00Z"),
-    _c(_snap("2026-10-15", 7).replace("| 7 |", "| ? |", 1), "2026-10-15T00:00:00Z"),
-]))
-check(_bad["state"] == "unknown" and _bad["reason"] == "malformed-row",
-      "bucket_recurrence: a malformed latest row is unknown, with no fallback to older valid rows")
-_same_day = ai.snapshot_rows([
-    _c(_snap("2026-10-15", 0), "2026-10-15T12:00:00Z"),
-    _c(_snap("2026-10-15", 5), "2026-10-15T08:00:00Z"),
-])
-check([r["counts"]["duplication"] for r in _same_day] == [5, 0],
-      "snapshot_rows: same-day rows order by created_at")
-
-_lines = ai.recurrence_lines(_r)
-check(_lines[0] == "RECURRENCE=ok ROWS=2 LATEST=2026-10-15@abc1234 PREVIOUS=2026-10-07@abc1234"
-      and "BUCKET=duplication STATE=recurring COUNTS=4,7" in _lines and len(_lines) == 8,
-      "recurrence_lines: header plus all seven buckets")
-_ul = ai.recurrence_lines(_one)
-check(_ul[0] == "RECURRENCE=unknown REASON=insufficient-history" and "BUCKET=bug STATE=unknown" in _ul,
-      "recurrence_lines: unknown window prints every bucket as unknown")
-
-# ---- upsert stamping ----
-
-check(ai.recurrence_at_upsert(_rows, "duplication") == {"state": "recurring", "since": "2026-10-15"},
-      "recurrence_at_upsert: latest posted row non-zero + this run non-empty -> recurring")
-check(ai.recurrence_at_upsert(_rows, "claude-md-drift") == {"state": "not-recurring"},
-      "recurrence_at_upsert: latest posted row zero -> not-recurring")
-check(ai.recurrence_at_upsert([], "bug")["state"] == "unknown", "recurrence_at_upsert: no history -> unknown")
-check(ai.recurrence_at_upsert([None], "bug") == {"state": "unknown", "reason": "malformed-row"},
-      "recurrence_at_upsert: malformed latest row -> unknown")
-
-_blk = ai.render_recurrence_block({"state": "recurring", "since": "2026-10-15"})
-_stamped = ai.ensure_marker(ai.apply_recurrence_block("## Findings\n- [ ] x", _blk), "duplication")
-check(_stamped.startswith("<!-- audit-managed: kind=duplication -->\n\n<!-- audit-recurrence: state=recurring"),
-      "recurrence block sits right after the identity marker")
-check(ai.has_marker(_stamped, "duplication"), "recurrence block keeps has_marker matching")
-_again = ai.ensure_marker(ai.apply_recurrence_block(_stamped, _blk), "duplication")
-check(_again == _stamped, "apply_recurrence_block is idempotent")
+_stamped = ("<!-- audit-managed: kind=duplication -->\n\n<!-- audit-recurrence: state=recurring since=2026-10-15 -->\n"
+            "> **Recurring: structural check required.**\n\n## Findings\n- [ ] x")
 check(ai.recurrence_state_of(_stamped) == "recurring", "recurrence_state_of reads the stamped state")
-_cleared = ai.ensure_marker(ai.apply_recurrence_block(_stamped, None), "duplication")
-check("audit-recurrence" not in _cleared and "## Findings" in _cleared and ai.recurrence_state_of(_cleared) is None,
-      "not-recurring removes the block and keeps the body")
-_unk = ai.render_recurrence_block({"state": "unknown", "reason": "gh-error"})
-check(ai.recurrence_state_of(ai.ensure_marker(ai.apply_recurrence_block(_stamped, _unk), "duplication")) == "unknown"
-      and "could not be established" in _unk, "unknown writes a visible state=unknown block")
-_quoted = ai.ensure_marker("Prose first.\n\n<!-- audit-recurrence: state=recurring since=x -->", "bug")
-check(ai.recurrence_state_of(_quoted) is None, "recurrence_state_of ignores a block that is not at the top")
 check(ai.recurrence_state_of(_stamped.replace("\n", "\r\n")) == "recurring", "recurrence_state_of: CRLF body")
-_bq = ai.ensure_marker(ai.apply_recurrence_block("> a user blockquote\n\nmore", _blk), "bug")
-check("> a user blockquote" in ai.apply_recurrence_block(_bq, None),
-      "apply_recurrence_block keeps a body blockquote separated by a blank line")
-
-
-def _dry_upsert(kind, rows_or_reason) -> str:
-    _orig = (ai._fetch_snapshot_rows, ai._list_open)
-    ai._fetch_snapshot_rows = (lambda repo: (None, rows_or_reason)) if isinstance(rows_or_reason, str) \
-        else (lambda repo: (rows_or_reason, None))
-    ai._list_open = lambda repo: []
-    buf = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(buf):
-            ai.cmd_upsert("o/r", kind, f"audit: {kind} findings", "## Findings\n", None, dry_run=True)
-    finally:
-        ai._fetch_snapshot_rows, ai._list_open = _orig
-    return buf.getvalue()
-
-
-check("state=recurring since=2026-10-15" in _dry_upsert("duplication", _rows),
-      "upsert --dry-run: a recurring bucket shows the block in BODY")
-check("audit-recurrence" not in _dry_upsert("claude-md-drift", _rows),
-      "upsert --dry-run: a not-recurring bucket carries no block")
-check("state=unknown reason=gh-error" in _dry_upsert("bug", "gh-error"),
-      "upsert --dry-run: an unreadable ledger stamps unknown, never silently clean")
-check("audit-recurrence" not in _dry_upsert("security", _rows),
-      "upsert --dry-run: security (no snapshot column) is never stamped")
+check(ai.recurrence_state_of(ai.ensure_marker("Prose first.\n\n<!-- audit-recurrence: state=recurring since=x -->", "bug"))
+      is None, "recurrence_state_of ignores a block that is not at the top")
+_cleared = "<!-- audit-managed: kind=duplication -->\n\n## Findings\n- [ ] x"
 
 # ---- structural-gate ----
 

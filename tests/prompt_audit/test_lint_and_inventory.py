@@ -1,4 +1,4 @@
-"""prompt-audit lint, audience and inventory: planted counts are exact and a clean fixture yields nothing, marker-scoped audiences, the synthetic-fleet inventory, all four diff-source verdicts, the ledger plan and the honest digest partition; scan-anyway on a changed guide, the chat ping and prompt-drift routing; skill structure, the coverage check and leads intake.
+"""prompt-audit lint, audience and inventory: planted counts are exact and a clean fixture yields nothing, marker-scoped audiences, the synthetic-fleet inventory, all four diff-source verdicts, the ledger plan and the honest digest partition; scan-anyway on a changed guide, the chat ping and rule proposals; skill structure, the coverage check and leads intake.
 
 Run: `E:/automation/fleet-config/.venv/Scripts/python.exe tests/prompt_audit/test_lint_and_inventory.py`  (also invoked by tests/run_acceptance.py)
 """
@@ -362,7 +362,7 @@ check("paused=" not in md.splitlines()[1] and "paused=" not in pmd.splitlines()[
       "a run that was not paused carries no paused= field")
 
 
-# ======== scan-anyway, chat ping and prompt-drift routing ========
+# ======== scan-anyway, chat ping and rule proposals ========
 
 # ---- scan anyway: a changed guide files the update issue and the scan still runs (#1132) ----
 
@@ -434,117 +434,24 @@ check(all(m in step10 for m in ("PING=sent", "PING=not-delivered", "PING=not-sen
       "a failed or skipped ping is reported as its own state, never as sent")
 check("never prints `SCHEDULED-RUN-FAILED`" in step10, "a failed ping never flips a delivered run to failed")
 
-# ---- prompt-drift issues: routing, tiers, living-backlog merge (fleet-config#833) ----
+# ---- rule proposals: violations propose a check, they file no cleanup issue ----
 
 MASTER = "# Scaffold\n\n## Streamlit conventions for every app\n\n- Keep secrets in the env file always.\n"
-SKILL_TXT = ('---\nname: s\ndescription: Does a thing, e.g. "/s".\n---\n\n# s\n\n'
-             "<!-- map:mermaid:start -->\nClaude diagram\n<!-- map:mermaid:end -->\n\nRoute Claude requests here.\n")
-drift_findings = [
-    {"path": "project-scaffolding/CLAUDE.md", "rule": "R-26", "verdict": "violation", "line": 3,
-     "text": "## Streamlit conventions for every app", "note": "procedure inline"},
-    {"path": "alpha/CLAUDE.md", "rule": "R-26", "verdict": "consider", "line": 9,
-     "text": "## Streamlit conventions for every app", "note": "inherited"},
-    {"path": "beta/CLAUDE.md", "rule": "R-26", "verdict": "violation", "line": 12,
-     "text": "## Streamlit conventions for every app", "note": "inherited"},
-    {"path": "alpha/CLAUDE.md", "rule": "R-17", "verdict": "violation", "line": 3,
-     "text": "Route Claude requests through the hub.", "note": "one vendor named"},
-    {"path": "alpha/CLAUDE.md", "rule": "R-13", "verdict": "consider", "line": 5,
-     "text": "Never fork a local copy.", "note": "negative framing"},
-    {"path": "gamma/.claude/skills/s/SKILL.md", "rule": "R-17", "verdict": "violation", "line": 9,
-     "text": "Claude diagram", "note": "inside the marked block"},
-    {"path": "gamma/.claude/skills/s/SKILL.md", "rule": "R-15", "verdict": "violation", "line": 3,
-     "text": 'description: Does a thing, e.g. "/s".', "note": "prose"},
-    {"path": "fleet-config/global-CLAUDE.md", "rule": "R-03", "verdict": "violation", "line": 4,
-     "text": "Always double-check the result.", "note": "forced re-check"},
+shared_line = "## Streamlit conventions for every app"
+found = [
+    {"path": "project-scaffolding/CLAUDE.md", "rule": "R-26", "verdict": "violation", "line": 3, "text": shared_line},
+    {"path": "beta/CLAUDE.md", "rule": "R-26", "verdict": "violation", "line": 12, "text": shared_line},
+    {"path": "alpha/CLAUDE.md", "rule": "R-17", "verdict": "violation", "line": 3, "text": "Route Claude requests."},
+    {"path": "alpha/CLAUDE.md", "rule": "R-13", "verdict": "consider", "line": 5, "text": "Never fork a local copy."},
 ]
-texts = {"gamma/.claude/skills/s/SKILL.md": SKILL_TXT, "alpha/CLAUDE.md": "# a\n"}
-per_repo = pa.drift_items(drift_findings, RULES, texts, MASTER, "")
-check(sorted(per_repo) == ["alpha", "fleet-config", "gamma", "project-scaffolding"],
-      f"violations route to their repo; considers alone file nothing (got {sorted(per_repo)})")
-shared = per_repo["project-scaffolding"]
-check(len(shared) == 1 and shared[0]["propagate"] == ["alpha", "beta"] and shared[0]["line"] == 3,
-      f"a line shared with the master is filed once there, propagating to every sister copy (got {shared})")
-check("beta" not in per_repo and all(i["rule"] != "R-26" for i in per_repo["alpha"]),
-      "neither sister's issue lists the shared line")
-check([i["rule"] for i in per_repo["alpha"]] == ["R-17"], "a consider never becomes a cleanup item")
-check(shared[0]["tier"] == "hard" and per_repo["fleet-config"][0]["tier"] == "hard",
-      "the scaffolding master and the global file are hard tier whatever the rule's own tier")
-check(per_repo["alpha"][0]["tier"] == "easy", "an easy rule in an ordinary file stays easy")
-gamma = {i["rule"]: i["tier"] for i in per_repo["gamma"]}
-check(gamma == {"R-17": "hard", "R-15": "easy"},
-      f"a fix inside a marked block is hard; description prose around the triggers stays easy (got {gamma})")
-check(pa.in_protected_span(SKILL_TXT, 2, "R-17") and not pa.in_protected_span(SKILL_TXT, 14, "R-17"),
-      "frontmatter lines are protected for every rule but the description-prose one")
-
-rub12 = "c" * 64
-body1, c1 = pa.merge_drift("", per_repo["alpha"], {"alpha/CLAUDE.md"}, set(), RULES, "2026-09-13", rub12)
-check(c1["new"] == 1 and c1["tier"] == "easy" and c1["open"] == 1, f"first run creates the item (got {c1})")
-check("**Tier (`/cleanup-fleet` prompt-drift rule): easy** — 1 open item(s): 1 easy, 0 hard." in body1,
-      "the body states the issue's tier for the cleanup scorer")
-check(pa.parse_drift_body(body1)[0][0]["rule"] == "R-17", "an item round-trips through its hidden identity")
-check(".." not in pa.render_drift_item(dict(per_repo["alpha"][0], note="ends in a period."), RULES, "d"),
-      "a note that already ends in a period is not doubled")
-ticked = body1.replace("- [ ] **`CLAUDE.md:3`**", "- [x] **`CLAUDE.md:3`**")
-moved = [dict(per_repo["alpha"][0], line=7)]
-body2, c2 = pa.merge_drift(ticked, moved, {"alpha/CLAUDE.md"}, set(), RULES, "2026-09-20", rub12)
-check(body2.count("R-17") == body1.count("R-17") and "- [x] **`CLAUDE.md:3`**" in body2 and c2["new"] == 0,
-      "a second run merges into the same item and preserves the tick (no duplicate)")
-check(c2["tier"] == "none" and len(pa.parse_drift_body(body2)[1]) == 2, "the run log gains one line per run")
-body3, c3 = pa.merge_drift(body1, moved, {"alpha/CLAUDE.md"}, set(), RULES, "2026-09-20", rub12)
-check("**`CLAUDE.md:7`**" in body3 and c3["matched"] == 1, "an unticked re-matched item refreshes its line number")
-body4, c4 = pa.merge_drift(body1, [], set(), set(), RULES, "2026-09-20", rub12)
-check(c4["kept"] == 1 and c4["not_resurfaced"] == 0 and "not re-surfaced 2026" not in body4,
-      "an item for a file not rescanned (unchanged) is kept as it is")
-body5, c5 = pa.merge_drift(body1, [], {"alpha/CLAUDE.md"}, set(), RULES, "2026-09-20", rub12)
-check(c5["not_resurfaced"] == 1 and "- [ ] " in body5 and "not re-surfaced 2026-09-20" in body5 and c5["tier"] == "none",
-      "a finding gone from a rescanned file is tagged, never ticked or deleted, and no longer counts as open")
-body6, c6 = pa.merge_drift(body1, [], {"alpha/CLAUDE.md"}, {("alpha/CLAUDE.md", "R-17")}, RULES, "2026-09-20", rub12)
-check(c6["kept"] == 1 and "not re-surfaced 2026" not in body6, "an item whose rule was unmeasured this run is kept, not tagged")
-
-# #1477: a finding that vanished because the rubric changed (file bytes unchanged) is not "gone".
-rub_old, rub_new = "c" * 64, "d" * 64
-sha_a, sha_b = "a" * 12, "b" * 12
-filed, _ = pa.merge_drift("", per_repo["alpha"], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-07", rub_old,
-                          {"alpha/CLAUDE.md": sha_a})
-rc_body, rc = pa.merge_drift(filed, [], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-15", rub_new,
-                             {"alpha/CLAUDE.md": sha_a})
-check(rc["rule_changed"] == 1 and rc["not_resurfaced"] == 0 and "rule changed 2026-10-15" in rc_body
-      and "not re-surfaced 2026" not in rc_body and "tick it" not in rc_body and "- [ ] " in rc_body,
-      f"rubric changed + file unchanged reads 'rule changed', never gone or tickable (got {rc})")
-gone_body, gone = pa.merge_drift(filed, [], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-15", rub_new,
-                                 {"alpha/CLAUDE.md": sha_b})
-check(gone["not_resurfaced"] == 1 and gone["rule_changed"] == 0 and "not re-surfaced 2026-10-15" in gone_body,
-      f"rubric changed + file changed and the finding is absent still reads gone (got {gone})")
-legacy = re.sub(r" rubric=\S+ sha=\S+", "", filed)  # a pre-#1477 item: only the run log knows the old rubric
-check("rubric=" not in legacy.split("## Audit run log")[0] and "rubric `cccccccccccc`" in legacy,
-      "fixture: the legacy body has no per-item rubric, only the run-log line")
-lg_body, lg = pa.merge_drift(legacy, [], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-15", rub_new)
-check(lg["rule_changed"] == 1 and lg["not_resurfaced"] == 0 and "not re-surfaced 2026" not in lg_body,
-      f"a legacy item whose run-log rubric differs and whose file sha is unknown reads 'rule changed' (got {lg})")
-again, ag = pa.merge_drift(rc_body, [], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-22", "e" * 64,
-                           {"alpha/CLAUDE.md": sha_a})
-check(ag["rule_changed"] == 1 and again.count("_(rule changed") == 1, "a second rule change replaces the tag, never stacks it")
-rematch, rm = pa.merge_drift(rc_body, per_repo["alpha"], {"alpha/CLAUDE.md"}, set(), RULES, "2026-10-22", rub_new,
-                             {"alpha/CLAUDE.md": sha_a})
-check(rm["matched"] == 1 and "_(rule changed" not in rematch, "a re-raised finding drops the rule-changed tag")
-
-prov_repo = pa.drift_items(drift_findings, RULES, texts, MASTER, "", provisional={"R-15"})
-gamma_items = {i["rule"]: i for i in prov_repo["gamma"]}
-check(gamma_items["R-15"]["provisional"] and not gamma_items["R-17"]["provisional"]
-      and [i["id"] for i in prov_repo["gamma"]] == [i["id"] for i in per_repo["gamma"]],
-      "drift items carry the provisional flag without changing their identity (#1132)")
-prov_line = pa.render_drift_item(gamma_items["R-15"], RULES, "d")
-plain_line = pa.render_drift_item(gamma_items["R-17"], RULES, "d")
-check("Provisional:" in prov_line and "Provisional:" not in plain_line,
-      f"a provisional violation is marked in the prompt-drift body; others are not (got {prov_line!r})")
-check(pa.parse_drift_body(prov_line)[0][0]["rule"] == "R-15", "a provisional item still round-trips through its hidden identity")
-sbody, _ = pa.merge_drift("", shared, {"project-scaffolding/CLAUDE.md", "alpha/CLAUDE.md", "beta/CLAUDE.md"},
-                          set(), RULES, "2026-09-13", rub12)
-narrowed = [dict(shared[0], propagate=["alpha"])]
-sbody2, _ = pa.merge_drift(sbody, narrowed, {"project-scaffolding/CLAUDE.md", "alpha/CLAUDE.md"}, set(),
-                           RULES, "2026-09-20", rub12)
-check("Propagate to: alpha, beta." in sbody2, "a sister not rescanned this run stays on the propagate list")
-check(pa.DRIFT_KIND in __import__("audit_issue").KINDS, "prompt-drift is a managed kind")
+entries, held = pa.proposal_skeleton(found, RULES, MASTER, "")
+check([(e["name"], e["verdict"]) for e in entries] == [("prompt-r-17", "undecided"), ("prompt-r-26", "undecided")]
+      and held == [], f"one undecided proposal per violated rule, named by rule id; a consider proposes nothing (got {entries})")
+check(entries[1]["evidence"] == [{"repo": "project-scaffolding", "at": "CLAUDE.md:3"}],
+      f"a line shared with the master counts once, on the master (got {entries[1]['evidence']})")
+entries, held = pa.proposal_skeleton(found, RULES, MASTER, "", provisional={"R-17"})
+check([e["name"] for e in entries] == ["prompt-r-26"] and held == ["R-17"],
+      f"a rule whose guide changed this run is held, not proposed (got {entries}, {held})")
 
 
 # ======== skill structure, coverage check and leads intake ========
@@ -802,7 +709,7 @@ try:
     lead_body, lead_status = pa.render_digest(lead_run, RULES)
     check(lead_status == "complete" and "**unverified**: Nobody says this" in lead_body
           and pa.partition_run(lead_run)["findings"] == [],
-          "leads: an unverified claim creates no finding, so no rule and no prompt-drift item")
+          "leads: an unverified claim creates no finding, so no rule and no rule proposal")
     check("**Leads:** not-checked" in pa.render_digest(dict(lead_run, leads=None), RULES)[0],
           "leads: a run without the leads step prints not-checked")
     sugg = pa.suggestions_comment(again2)
