@@ -8,7 +8,7 @@
     in the manifest -- real files and unrelated directories under ~/.claude/
     are left untouched.
 
-    Also removes the three pieces of state install.ps1 writes OUTSIDE the
+    Also removes the four pieces of state install.ps1 writes OUTSIDE the
     junction/symlink manifest, none of which a manifest-only uninstall would
     ever reach:
       - the OTel project-attribution $PROFILE block, from
@@ -16,7 +16,8 @@
       - the agy context-filter plugin under
         ~/.gemini/config/plugins/fleet-context-filter;
       - the Copilot CLI context-filter hook at
-        ~/.copilot/hooks/fleet-context-filter.json.
+        ~/.copilot/hooks/fleet-context-filter.json;
+      - the Copilot CLI default model, while it is still the one install.ps1 set.
     Each mirrors its Install-* counterpart and removes only what that function
     writes -- a hook file this repo did not author is left alone.
 
@@ -125,9 +126,28 @@ function Remove-CopilotContextFilterHook {
     Write-Host "REMOVED $dst (copilot context-filter hook)" -ForegroundColor Cyan
 }
 
+# Counterpart to install.ps1's Install-CopilotDefaultModel: unsets the CLI's `model` setting only
+# while it still holds the id that installer writes, so a model chosen since is left alone.
+function Remove-CopilotDefaultModel {
+    if (-not (Get-Command copilot -ErrorAction SilentlyContinue)) { return }
+    $model = (Get-Content -LiteralPath (Join-Path $RepoRoot 'hooks\agents\copilot\default-model.txt') -Raw).Trim()
+    $ErrorActionPreference = 'Continue'
+    if ("$(& copilot config model 2>$null)".Trim() -ne $model) {
+        Write-Host "SKIP    copilot default model (not the one install.ps1 sets)" -ForegroundColor DarkGray
+        return
+    }
+    & copilot config --rm model 2>$null | Out-Null
+    if ("$(& copilot config model 2>$null)".Trim() -ne $model) {
+        Write-Host "REMOVED copilot default model" -ForegroundColor Cyan
+        return
+    }
+    Write-Host "UNKNOWN copilot default model not confirmed removed; check with: copilot config model" -ForegroundColor Yellow
+}
+
 Remove-OtelProjectProfileHook
 Remove-AgyContextFilterPlugin
 Remove-CopilotContextFilterHook
+Remove-CopilotDefaultModel
 Write-Host ""
 
 if (-not (Test-Path $ManifestPath)) {

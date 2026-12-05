@@ -20,6 +20,9 @@ from acceptance.standalone_rows import SPLIT_UNIT_CHECKS
 _STANDALONE_UNIT_CHECKS: Tuple[Tuple[str, str, str], ...] = (
     ("pi_policy_coverage", "harness/test_pi_policy_coverage.py",
      "Pi shared decisions and real extension middleware failure/composition boundaries"),
+    ("copilot_pin", "harness/test_copilot_pin.py",
+     "install.ps1 saves the one configured model as the Copilot CLI default, and no runtime file "
+     "starts a Copilot run without passing a model"),
     ("usage_outcome", "learning_log/test_usage_outcome.py",
      "learning-log's private 'Shipped and used': used, not used yet and each unknown from seeded logs, new ids "
      "only, the owner-only count, and no usage fact on stdout or in the public inputs"),
