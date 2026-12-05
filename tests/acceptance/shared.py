@@ -225,17 +225,19 @@ class _Checker:
 def run_ratchet_script(
     script: Path, timeout_s: int, classify: Callable[[int], Tuple[bool, str]],
     args: Tuple[str, ...] = (),
+    run: Optional[Callable[..., subprocess.CompletedProcess]] = None,
 ) -> Tuple[int, int]:
     """Run one vendored ratchet script and report it as one check.
 
     `args` are passed through (a mode flag such as `--probe FILE`); `classify`
     maps the exit code to `(ok, label)`. A run that times out or
     cannot start is exit 3 (NOT CONFIRMED), the state the ratchets use for "the
-    facts could not be established", so it fails and is never a skip.
+    facts could not be established", so it fails and is never a skip. `run`
+    stands in for `subprocess.run` for a stage that runs its script in-process.
     """
     check = _Checker()
     try:
-        proc = subprocess.run(
+        proc = (run or subprocess.run)(
             [sys.executable, str(script), *args],
             cwd=REPO, capture_output=True, text=True, encoding="utf-8",
             errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,

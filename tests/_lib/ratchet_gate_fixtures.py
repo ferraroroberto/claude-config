@@ -38,10 +38,11 @@ def assert_exit_mapping(gate: object, check: Callable[[bool, str], None]) -> Non
     check(not gate.classify_exit(SKIP_EXIT)[0], "shared.SKIP_EXIT fails through the dedicated mapping")
 
 
-def _run_check_with(gate: object, fn_name: str, result: object) -> tuple[tuple[int, int], str]:
-    """`gate.<fn_name>()` with `subprocess.run` replaced by `result` -- a
-    CompletedProcess to return, or an exception to raise."""
-    real = subprocess.run
+def _run_check_with(gate: object, fn_name: str, result: object, owner: object) -> tuple[tuple[int, int], str]:
+    """`gate.<fn_name>()` with `owner.run` (`owner.run_here` when it has one) replaced by
+    `result` -- a CompletedProcess to return, or an exception to raise."""
+    seam = "run_here" if hasattr(owner, "run_here") else "run"
+    real = getattr(owner, seam)
 
     def fake(*_a: object, **_k: object) -> object:
         if isinstance(result, BaseException):
@@ -49,12 +50,12 @@ def _run_check_with(gate: object, fn_name: str, result: object) -> tuple[tuple[i
         return result
 
     buf = io.StringIO()
-    subprocess.run = fake  # type: ignore[assignment]
+    setattr(owner, seam, fake)
     try:
         with contextlib.redirect_stdout(buf):
             counts = getattr(gate, fn_name)()
     finally:
-        subprocess.run = real  # type: ignore[assignment]
+        setattr(owner, seam, real)
     return counts, buf.getvalue()
 
 
@@ -62,25 +63,28 @@ def assert_check_function(gate: object, fn_name: str, check: Callable[[bool, str
     """The check function with the script's run stubbed: the reported line and
     the `(failures, total)` it hands the gate, for every exit and failure mode.
     `finding` is script output that must be echoed on a non-zero exit."""
+    # A stage that runs its script in-process is stubbed at its own runner, the rest at `subprocess`.
+    owner = gate if hasattr(gate, "run_here") else subprocess
+
     def done(code: int, out: str = "") -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(args=[], returncode=code, stdout=out, stderr="")
 
-    counts, out = _run_check_with(gate, fn_name, done(0))
+    counts, out = _run_check_with(gate, fn_name, done(0), owner)
     check(counts == (0, 1) and out.startswith("OK"), f"exit 0 -> one passing check, got {counts} {out!r}")
 
-    counts, out = _run_check_with(gate, fn_name, done(1, finding))
+    counts, out = _run_check_with(gate, fn_name, done(1, finding), owner)
     check(counts == (1, 1) and out.startswith("FAIL") and finding in out,
           f"exit 1 -> failing check that echoes the script's finding, got {counts} {out!r}")
 
-    counts, out = _run_check_with(gate, fn_name, done(3, finding))
+    counts, out = _run_check_with(gate, fn_name, done(3, finding), owner)
     check(counts == (1, 1), f"exit 3 counts as a failure, not a skip, got {counts}")
     check("NOT CONFIRMED" in out and "SKIP" not in out and finding in out,
           f"exit 3 prints NOT CONFIRMED plus the script's reason, got {out!r}")
 
-    counts, out = _run_check_with(gate, fn_name, subprocess.TimeoutExpired(cmd="x", timeout=1))
+    counts, out = _run_check_with(gate, fn_name, subprocess.TimeoutExpired(cmd="x", timeout=1), owner)
     check(counts == (1, 1) and "NOT CONFIRMED" in out, f"a timed-out run is NOT CONFIRMED, got {counts} {out!r}")
 
-    counts, out = _run_check_with(gate, fn_name, OSError("no interpreter"))
+    counts, out = _run_check_with(gate, fn_name, OSError("no interpreter"), owner)
     check(counts == (1, 1) and "NOT CONFIRMED" in out, f"an unstartable run is NOT CONFIRMED, got {counts} {out!r}")
 
 
