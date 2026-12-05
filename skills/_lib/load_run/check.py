@@ -213,6 +213,9 @@ def _try_lock(repo_name: str) -> Tuple[Optional[Path], Optional[list]]:
 def _run_under_load(argvs: List[Tuple[str, List[str]]], repo: Path) -> List[Tuple[str, Optional[int], str]]:
     """Each command below normal priority under the burn: ``(label, exit or None, output tail)``."""
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    # A script run puts the test's own folder on sys.path, not the cwd; the repo's
+    # suite runs from the root, so a test may import any top-level package.
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(repo), os.environ.get("PYTHONPATH")) if p)
     # The burn helper's own kwargs carry POSIX's niceness; the Windows class is named here.
     priority = {k: v for k, v in cpu_burn.below_normal_kwargs().items() if k != "creationflags"}
     results: List[Tuple[str, Optional[int], str]] = []

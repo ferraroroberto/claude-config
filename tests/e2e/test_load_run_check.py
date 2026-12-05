@@ -1,11 +1,14 @@
 """Unit tests for skills/_lib/load_run/check.py: when `/issue-finish` re-runs the touched tests under load,
 which tests it picks, and how each outcome reads. The diff, lock and runner are injected; no burn starts.
+The real runner is driven once, with the burn stubbed out, to hold what a test file can import.
 
 Run it with this repo's venv interpreter; tests/run_acceptance.py also invokes it.
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -143,5 +146,50 @@ with tempfile.TemporaryDirectory() as td:
     labels = [label for label, _a in calls[0][0]] if calls else []
     check(code == 0 and labels == ["tests/unit/test_answers.py", "tests/unit/test_board.py"],
           f"script-style: one command per test file: {labels}")
+
+# ---- the real runner: a script-style test imports a repo-root package, as the repo's own suite does ----
+with tempfile.TemporaryDirectory() as td:
+    repo = Path(td).resolve()
+    outside = repo / "caller-path"
+    script = """import unittest
+from toolbox import answer
+{extra}
+class T(unittest.TestCase):
+    def test_x(self):
+        self.assertEqual(answer, {want})
+unittest.main()
+"""
+    for rel, body in {
+        "toolbox/__init__.py": "answer = 42",
+        "caller-path/from_caller.py": "",
+        "tests/unit/test_ok.py": script.format(extra="", want=42),
+        "tests/unit/test_bad.py": script.format(extra="", want=7),
+        "tests/unit/test_caller.py": script.format(extra="import from_caller", want=42),
+    }.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(body, encoding="utf-8")
+
+    def run_real(names: list, caller_path: str | None) -> dict:
+        saved = (os.environ.get("PYTHONPATH"), lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS)
+        os.environ.pop("PYTHONPATH", None)
+        if caller_path is not None:
+            os.environ["PYTHONPATH"] = caller_path
+        lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS = lambda _n: contextlib.nullcontext(), 0.0
+        try:
+            tests = [f"tests/unit/{name}.py" for name in names]
+            argvs = lr.commands(Path(sys.executable), tests, pytest=False)
+            return {Path(label).stem: (code, tail) for label, code, tail in lr._run_under_load(argvs, repo)}
+        finally:
+            os.environ.pop("PYTHONPATH", None)
+            if saved[0] is not None:
+                os.environ["PYTHONPATH"] = saved[0]
+            lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS = saved[1], saved[2]
+
+    got = run_real(["test_ok", "test_bad"], None)
+    check(got["test_ok"][0] == 0, f"a repo-root package imports with no PYTHONPATH from the caller: {got['test_ok']}")
+    check(got["test_bad"][0] == 1 and "AssertionError" in got["test_bad"][1],
+          f"a test that really fails stays red, on its own assertion: {got['test_bad']}")
+    got = run_real(["test_caller"], str(outside))
+    check(got["test_caller"][0] == 0, f"the caller's own PYTHONPATH is kept beside the repo root: {got['test_caller']}")
 
 _h.report_and_exit("load_run_check")
