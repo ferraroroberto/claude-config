@@ -24,16 +24,16 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "tests" / "_lib"))
+sys.path.insert(0, str(REPO / "skills" / "_lib"))
 from check_harness import CheckHarness  # noqa: E402
+from git_run import run_git  # noqa: E402
 
 _h = CheckHarness()
 check = _h.check
 
 POWERSHELL = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 MODEL_FILE = REPO / "hooks" / "agents" / "copilot" / "default-model.txt"
-SCAN_DIRS = ("hooks", "skills", ".claude/skills")
-# Claude Code's account skill sync writes other people's skills here (gitignored).
-SCAN_EXCLUDE = ("skills/synced/",)
+SCAN_DIRS = ("hooks/", "skills/", ".claude/skills/")
 SCRIPT_SUFFIXES = {".ps1", ".bat", ".cmd", ".sh", ".js", ".cjs", ".mjs", ".md"}
 EXE_NAMES = {"copilot", "copilot.exe", "copilot.cmd"}
 # Subcommands and flags that answer locally and never reach a model.
@@ -96,14 +96,21 @@ def _unpinned_lines(text: str) -> "list[int]":
 
 
 def unpinned_spawns(repo: Path) -> "list[str]":
-    """Every unpinned Copilot run in the runtime trees and the repo-root scripts, as `path:line`."""
-    paths = [p for p in repo.glob("*") if p.is_file() and p.suffix in (SCRIPT_SUFFIXES - {".md"}) | {".py"}]
-    for rel in SCAN_DIRS:
-        paths += [p for p in (repo / rel).rglob("*") if p.is_file() and p.suffix in SCRIPT_SUFFIXES | {".py"}]
+    """Every unpinned Copilot run git tracks in the runtime trees and repo-root scripts, as `path:line`.
+
+    Gitignored files are machine-local state, logs and synced copies, not this repo's code.
+    """
+    listed = run_git(["-C", str(repo), "ls-files", "-z"], check=True, timeout=60).stdout
     offenders = []
-    for path in sorted(paths):
-        label = path.relative_to(repo).as_posix()
-        if label.startswith(SCAN_EXCLUDE) or "__pycache__" in path.parts:
+    for label in sorted(filter(None, listed.split("\0"))):
+        path = repo / label
+        suffixes = SCRIPT_SUFFIXES | {".py"}
+        if "/" not in label:
+            suffixes = suffixes - {".md"}
+        elif not label.startswith(SCAN_DIRS):
+            continue
+        # A tracked file deleted but not yet staged is still listed.
+        if path.suffix not in suffixes or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         found = _unpinned_argvs(ast.parse(text)) if path.suffix == ".py" else _unpinned_lines(text)
@@ -232,6 +239,21 @@ for source, label in (
 check(_unpinned_lines("copilot -p 'hi' --allow-all\n") == [1], "scan reports an unpinned command line")
 check(_unpinned_lines('& copilot.exe --model $model -p "hi"\ncopilot -p x --model $model\ncopilot config model\n') == [],
       "scan passes a pinned command line and a config read")
+
+# Machine-local notes may quote a bare Copilot command; only what git tracks is the repo's own code.
+with tempfile.TemporaryDirectory(prefix="copilot-pin-scan-") as tmp:
+    root = Path(tmp)
+    (root / "hooks" / "state").mkdir(parents=True)
+    (root / ".gitignore").write_text("hooks/state/\n", encoding="ascii")
+    (root / "hooks" / "state" / "notes.md").write_text("copilot -p 'hi'\n", encoding="ascii")
+    (root / "hooks" / "tracked.md").write_text("copilot -p 'hi'\n", encoding="ascii")
+    # The least git accepts as a repository, written here so the unit starts one process fewer than `git init` would.
+    for part in ("objects", "refs"):
+        (root / ".git" / part).mkdir(parents=True)
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="ascii")
+    run_git(["-C", str(root), "add", ".gitignore", "hooks/tracked.md"], check=True, timeout=30)
+    found = unpinned_spawns(root)
+    check(found == ["hooks/tracked.md:1"], f"scan reads tracked files only, not gitignored state: {found}")
 
 offenders = unpinned_spawns(REPO)
 check(not offenders, "unpinned Copilot run (pass --model from hooks/agents/copilot/default-model.txt):\n"
