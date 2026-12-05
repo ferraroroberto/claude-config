@@ -52,6 +52,10 @@ assert_check_function(gate, "_conventions_ratchet_check", check, finding="src/a.
 
 # ---- 3. end to end, the real script on a throwaway git tree ----
 
+def _ratchet_here(root: Path) -> tuple[int, str]:
+    done = gate.run_here([sys.executable, str(gate.SCRIPT), "--root", str(root)])
+    return done.returncode, done.stdout
+
 def _ratchet(root: Path, *args: str) -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, str(gate.SCRIPT), "--root", str(root), *args],
@@ -91,8 +95,8 @@ try:
     mod.write_text(_BASE, encoding="utf-8")
     run_git(tmp, "add", "-A", check=check)
 
-    code, out = _ratchet(tmp)
-    check(code == 1, f"enabled but no baseline file fails, got {code}: {out}")
+    code, out = _ratchet_here(tmp)
+    check(code == 1, f"enabled but no baseline file fails, in-process, got {code}: {out}")
     code, out = _ratchet(tmp, "--init")
     check(code == 0, f"--init baselines the tree, got {code}: {out}")
     code, out = _ratchet(tmp)
@@ -109,7 +113,7 @@ try:
 
     # Could not parse -> exit 3, never 0: the file may hold a violation the scan never saw.
     mod.write_text("def broken(:\n", encoding="utf-8")
-    code, out = _ratchet(tmp)
+    code, out = _ratchet_here(tmp)
     check(code == 3 and "tool.py" in out,
           f"an unparseable tracked file exits 3 (NOT CONFIRMED) naming the file, got {code}: {out}")
 finally:
