@@ -1,8 +1,8 @@
 @echo off
-REM Weekly unattended /prompt-audit run, fired by an app-launcher Job (the
+REM Monthly unattended /prompt-audit run, fired by an app-launcher Job (the
 REM schedule is owned by app-launcher's config/jobs.json; the committed example
-REM lives in its config/jobs.sample.json). It runs ahead of cleanup-fleet-all
-REM so the prompt-drift bucket is populated when cleanup starts (fleet-config#834).
+REM lives in its config/jobs.sample.json). It proposes rules and files no
+REM cleanup issue.
 REM
 REM --delivery-check is an outer post-condition, run after the child exits
 REM whatever its exit code was: a fresh ledger digest must carry status=complete

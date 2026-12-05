@@ -20,7 +20,7 @@ Layout, in dependency order (no module imports a later one):
   evals.py      the skill-eval job's aggregates, folded into the digest and R-44
   ledger.py     the skip-unchanged ledger issue
   digest.py     run digest + chat ping
-  drift.py      the prompt-drift cleanup-issue merge/backlog engine
+  proposals.py  violations grouped into rule proposals (no cleanup issue is filed)
   cli.py        argparse + the `cmd_*` handlers
 
 The names below are the public surface the `tests/prompt_audit/` suites drive.
@@ -54,14 +54,6 @@ from .digest import (
     render_digest,
     render_ping,
 )
-from .drift import (
-    DRIFT_KIND,
-    drift_items,
-    in_protected_span,
-    merge_drift,
-    parse_drift_body,
-    render_drift_item,
-)
 from .evals import digest_lines as eval_digest_lines
 from .evals import fold as fold_evals
 from .evals import latest_two, r44_verdict, skill_cases
@@ -89,6 +81,7 @@ from .lint import (
     lint_entry,
     mcp_vocabulary,
 )
+from .proposals import proposal_skeleton
 from .rules import parse_rules, verdict_cap
 from .sources import diff_source, extract_marker
 from .state import load_state, source_due
@@ -98,7 +91,6 @@ from .cli import main
 
 __all__ = [
     "ASSIST_RULES",
-    "DRIFT_KIND",
     "Entry",
     "LINT_RULES",
     "LeadsError",
@@ -113,13 +105,11 @@ __all__ = [
     "dedup",
     "diff_source",
     "digest_line",
-    "drift_items",
     "eval_digest_lines",
     "extract_marker",
     "fleet_repos",
     "fold_evals",
     "hits_line",
-    "in_protected_span",
     "inventory",
     "item_id",
     "known_items",
@@ -132,20 +122,18 @@ __all__ = [
     "main",
     "mark_lead",
     "mcp_vocabulary",
-    "merge_drift",
     "merge_ledger",
     "page_sections",
     "pages_dir",
-    "parse_drift_body",
     "parse_ledger",
     "parse_rules",
     "partition_run",
     "plan_scan",
+    "proposal_skeleton",
     "provisional_rules",
     "r44_verdict",
     "references",
     "render_digest",
-    "render_drift_item",
     "render_ledger_body",
     "render_ping",
     "resolve_leads",

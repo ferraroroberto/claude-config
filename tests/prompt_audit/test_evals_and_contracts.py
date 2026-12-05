@@ -141,7 +141,7 @@ check(shell_grants == [], f"no pilot case grants a shell tool (got {shell_grants
 check(all(list((p.parent / "graders").glob("*.md")) for s in pilot
           for p in (REPO / "skills" / s / "evals").glob("*/prompt.md")), "every pilot case has graders")
 
-# ---- weekly evals (#1131): rotation, fold-in honesty, R-44 into prompt-drift, delivery untouched ----
+# ---- weekly evals (#1131): rotation, fold-in honesty, R-44 into a rule proposal, delivery untouched ----
 
 rot = er.pick_rotation({"a": "1", "b": "2", "c": "3", "d": "4", "e": "5", "f": "6", "g": "7", "h": "8"},
                        {"a": {"last": "2026-09-01", "sha": "1"}, "b": {"last": "2026-09-08", "sha": "0"},
@@ -196,12 +196,11 @@ check(any("evals: not-checked" in l for l in pa.eval_digest_lines(None)), "diges
 sc = {(x["skill"], x["tier"]): x for x in folded["scores"]}
 check(sc[("s", "sonnet")]["passed"] == 0 and sc[("s", "sonnet")]["delta"] == -1, "digest scores carry the pass count and its delta")
 
-drift_run_findings = [dict(f) for f in folded["findings"] if f["verdict"] in ("violation", "consider")]
-eval_items = pa.drift_items(drift_run_findings, RULES, {"fleet-config/skills/s/SKILL.md": "x\n"}, "", "")
-check([(i["rule"], i["path"]) for i in eval_items.get("fleet-config", [])] == [("R-44", "fleet-config/skills/s/SKILL.md")],
-      f"a scored pass->fail becomes exactly one R-44 prompt-drift item; the consider is not filed (got {eval_items})")
-eval_body, _ = pa.merge_drift("", eval_items["fleet-config"], set(), set(), RULES, "2026-10-05", "r" * 12)
-check(len([l for l in eval_body.splitlines() if l.startswith("- [ ]") and " R-44 " in l]) == 1 and "· hard" in eval_body, "the R-44 item renders once, hard tier")
+eval_run_findings = [dict(f) for f in folded["findings"] if f["verdict"] in ("violation", "consider")]
+eval_entries, _held = pa.proposal_skeleton(eval_run_findings, RULES, "", "")
+check([(e["name"], e["evidence"]) for e in eval_entries]
+      == [("prompt-r-44", [{"repo": "fleet-config", "at": "skills/s/SKILL.md"}])],
+      f"a scored pass->fail becomes exactly one R-44 proposal; the consider proposes nothing (got {eval_entries})")
 
 dc = __import__("delivery_check")
 base_run = {"date": "2026-10-05", "dry_run": False, "sources": [], "update_issue": None, "scan_ran": True,

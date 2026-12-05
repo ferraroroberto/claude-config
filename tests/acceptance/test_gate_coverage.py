@@ -114,6 +114,21 @@ check(_old_key["ratchets"] == {"static_ratchet": ".ratchets/static.json", "docs_
       f"read_config: a key naming the table's own old root default reads as the new default, any other path as written, got {_old_key!r}")
 
 
+# ---- the buckets a ratchet owns whole ----
+
+_owned_gate = {"state": "adopted", "prompt": None, "checks": [
+    {"ratchet": r, "bucket": "x", "check": "y", "baselined": 0}
+    for r in ("static_ratchet", "structure_ratchet", "glossary_ratchet", "docs_ratchet")]}
+check(enforced.owned_buckets(_owned_gate) == {"duplication": "static_ratchet", "maintainability": "structure_ratchet",
+                                             "glossary": "glossary_ratchet"},
+      f"owned_buckets: only an enabled owning ratchet skips its bucket, got {enforced.owned_buckets(_owned_gate)!r}")
+check(enforced.owned_buckets({**_owned_gate, "state": "unknown"}) == {}, "owned_buckets: an unknown gate skips nothing")
+check("gate-enforced-bucket: duplication (static_ratchet) skip it whole" in enforced.report_lines(_owned_gate, "r"),
+      "report_lines: an owned bucket is reported as gate-enforced")
+check(all(enforced.OWNED_BUCKETS[b] in reader.RATCHETS for b in enforced.OWNED_BUCKETS),
+      "every owning ratchet is one the reader reads, or its bucket could never be skipped")
+
+
 # ---- 2. the section ----
 
 def _adopted(repo: str, hits: dict, rules: list[str] | None = None) -> dict:
@@ -220,8 +235,7 @@ try:
         with mock.patch.object(fas, "_scan_gates", return_value={"enumerated": 0}), \
                 mock.patch.object(fas, "_load_digest_state", return_value="") as _st, \
                 mock.patch.object(fas, "structure_report", return_value={"lines": ["s"]}), \
-                mock.patch.object(fas, "gate_report", return_value={"lines": ["g"]}) as _gr, \
-                mock.patch.object(fas, "glossary_report", return_value={"due": []}):
+                mock.patch.object(fas, "gate_report", return_value={"lines": ["g"]}) as _gr:
             _scanned = fas.scan(str(_tmp), None, True)
         check(_scanned.get("gate_coverage") == {"lines": ["g"]} and _gr.called and _st.call_count == 1,
               f"scan: the gate-coverage section is a key of the single sweep result, got {_scanned!r}")

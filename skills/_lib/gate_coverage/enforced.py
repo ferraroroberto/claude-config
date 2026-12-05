@@ -13,7 +13,9 @@ default ref, an unreadable `.fleet.toml`, baseline or vendored instruction ratch
 uncertainty. The baselined hit count travels with each claim, since existing debt is
 burned down by issues, not hidden by the skip.
 
-Usage: `enforced.py <repo>` prints the `GATE=` and `gate-enforced:` lines; `--json` the verdict.
+Four buckets are skipped whole when their ratchet is on (`OWNED_BUCKETS`).
+
+Usage: `enforced.py <repo>` prints the `GATE=`, `gate-enforced-bucket:` and `gate-enforced:` lines; `--json` the verdict.
 """
 
 from __future__ import annotations
@@ -56,6 +58,15 @@ CHECKS: dict[str, tuple[tuple[str, str], ...]] = {
     "dead_code_ratchet": (("stale", "functions, classes and methods nothing in the tracked tree refers to"),),
     "instruction_ratchet": (),
     "conventions_ratchet": (),
+    "glossary_ratchet": (("glossary", "avoided glossary words and malformed glossary entries"),),
+}
+# The buckets an audit skips whole when the ratchet that owns them is enabled: re-reading
+# them turned up new findings every run without converging.
+OWNED_BUCKETS = {
+    "duplication": "static_ratchet",
+    "stale": "dead_code_ratchet",
+    "maintainability": "structure_ratchet",
+    "glossary": "glossary_ratchet",
 }
 CONVENTIONS: dict[str, tuple[str, str]] = {
     "no-window": ("claude-md-drift", "subprocess spawns without creationflags"),
@@ -148,6 +159,11 @@ def enforces(gate: dict, ratchet: str) -> bool:
         c["ratchet"] == ratchet for c in gate["checks"])
 
 
+def owned_buckets(gate: dict) -> dict[str, str]:
+    """`{bucket: ratchet}` for the buckets this repo's gate owns whole; empty unless confirmed."""
+    return {bucket: ratchet for bucket, ratchet in OWNED_BUCKETS.items() if enforces(gate, ratchet)}
+
+
 def in_instruction_scope(rel: str, prompt: dict) -> bool:
     """Whether the instruction ratchet scans the repo-relative posix path `rel`.
 
@@ -177,6 +193,8 @@ def report_lines(gate: dict, repo: str) -> list[str]:
         why = f"|reason={gate['reason']}" if gate.get("reason") else ""
         return [f"GATE={repo}|state={gate['state']}{why}|every check scanned"]
     lines = [f"GATE={repo}|state=adopted|checks={len(gate['checks'])}"]
+    lines += [f"gate-enforced-bucket: {bucket} ({ratchet}) skip it whole"
+              for bucket, ratchet in owned_buckets(gate).items()]
     lines += [f"gate-enforced: {c['bucket']}: {c['check']} ({c['ratchet']}, {c['baselined']} baselined)"
               for c in gate["checks"]]
     if gate["prompt"]:

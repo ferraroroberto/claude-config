@@ -38,7 +38,7 @@ def provisional_rules(rules: Dict[str, dict], sources: Dict[str, dict], verdict_
 
     The scan still runs against the current `rules.md` when a guide moved; a
     finding on one of these rules may be contradicted by the pending rule-set
-    update, so the digest and the prompt-drift body mark it provisional.
+    update, so the digest marks it provisional and no rule is proposed from it.
     """
     pages = set()
     for line in verdict_lines:

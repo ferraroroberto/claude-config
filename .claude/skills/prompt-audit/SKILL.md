@@ -1,15 +1,15 @@
 ---
 name: prompt-audit
-description: Audits every fleet instruction file (CLAUDE.md, AGENTS.md, rules, SKILL.md) against the vendors' current prompting guides — first checking whether those guides changed, then linting and judging each file — posts a ledger digest and files per-repo prompt-drift cleanup issues. Also runs unattended weekly. E.g. "/prompt-audit", "/prompt-audit --dry-run", "audit our prompts against the latest guidance".
+description: Audits every fleet instruction file (CLAUDE.md, AGENTS.md, rules, SKILL.md) against the vendors' current prompting guides — first checking whether those guides changed, then linting and judging each file — posts a ledger digest and proposes deterministic gate rules; never files cleanup issues. Also runs unattended monthly. E.g. "/prompt-audit", "/prompt-audit --dry-run", "audit our prompts against the latest guidance".
 ---
 
 # prompt-audit
 
 **Capability preflight:** read [workflow-capabilities](E:/automation/fleet-config/docs/workflow-capabilities.md) and bind dispatch, results, waits, cancellation, model tiers and questions to this session’s actual tools before proceeding. Tool names below are conditional examples; the contract governs adaptation. Keep this skill’s worktree, independent-review, human-review and shipping gates.
 
-**Goal:** keep the fleet's instruction files in step with what the vendors' *current* prompting guidance says — and notice when that guidance itself moves. Three phases, in order: a **freshness gate** (did any guide change since `sources.toml`'s baselines? — a change files the rule-set update issue, and the scan still runs), a **scan** (deterministic lint + a per-repo judgment pass against `rules.md`), and **outputs** (one digest comment on the `kind=prompt-audit` ledger, plus one `audit: prompt-drift findings` issue per repo with violations). A fourth lens on the same files `/context-audit` sizes and `/context-purge` compresses: prompt-engineering quality, not token budget or layering.
+**Goal:** keep the fleet's instruction files in step with what the vendors' *current* prompting guidance says — and notice when that guidance itself moves. Three phases, in order: a **freshness gate** (did any guide change since `sources.toml`'s baselines? — a change files the rule-set update issue, and the scan still runs), a **scan** (deterministic lint + a per-repo judgment pass against `rules.md`), and **outputs** (one digest comment on the `kind=prompt-audit` ledger, plus at most three `rule-proposal` issues). A fourth lens on the same files `/context-audit` sizes and `/context-purge` compresses: prompt-engineering quality, not token budget or layering.
 
-The deliverables are the digest and the `prompt-drift` issues. This skill **reports**; it never edits an instruction file, never commits, and never opens a PR. Fixes are `/cleanup-fleet prompt-drift`'s job, under that skill's tier rule and preservation gate (fleet-config#833).
+The deliverables are the digest and the rule proposals. This skill **reports**; it never edits an instruction file, never commits, never opens a PR and **never files a cleanup issue**: a model-judged read finds something new every time, so a violated rule becomes a proposed gate check or is dropped as taste. `prompt-drift` issues already open are drained by `/cleanup-fleet prompt-drift`.
 
 Files in this directory:
 
@@ -17,27 +17,27 @@ Files in this directory:
 - `leads.toml` — hand-fed outside claims (videos, posts, talks), each traced to a vendor section or left for the run to trace (step 2c).
 - `eval_rotation.py` — runs the `evals/<case>/` suites that skills carry (fleet-config's tiers) through the CLI's plugin-eval command on each model tier, and writes an aggregate to `~/.claude/prompt-audit/evals/` (fleet-config#1130). Its own weekly job (`evals/run-weekly.bat`, `--rotate`: three skills plus up to three whose `SKILL.md` changed) runs before this skill's; step 2d reads the result.
 - `sources.toml` — one block per vendor page with its baseline sha + marker, plus the audience vocabulary that decides which rules are primary for a file.
-- `audit.py` — every exact step: `sources`, `diff-source`, `inventory`, `lint`, `dedup`, `state`, `ledger`, `digest`, `drift`, `ping`.
+- `audit.py` — every exact step: `sources`, `diff-source`, `inventory`, `lint`, `dedup`, `state`, `ledger`, `digest`, `propose`, `ping`.
 
 `<py>` below is `E:/automation/fleet-config/.venv/Scripts/python.exe`; `<audit>` is `.claude/skills/prompt-audit/audit.py`.
 
 ## Arguments
 
-- `--dry-run` — run every phase and print the manifest, lint hits, judgments, the digest and the `prompt-drift` issue bodies, but **write nothing**: no state marks, no ledger body, no comment, no update issue, no `prompt-drift` issue or label. Reading the ledger and the existing issues is allowed.
+- `--dry-run` — run every phase and print the manifest, lint hits, judgments, the digest and the rule proposals that would be filed, but **write nothing**: no state marks, no ledger body, no comment, no update issue, no `rule-proposal` issue or label. Reading the ledger and the existing issues is allowed.
 - `--only <repo>` — scan one fleet repo (its `hooks/projects.toml` name). The freshness gate still runs in full; the ledger keeps every other repo's entries.
-- `--rescan-all` — ignore skip-unchanged (scan every file) and source cadence (fetch every source). Also the way to seed the `prompt-drift` issues: they are filed only from files judged in the run, so a run that skips everything files nothing new.
+- `--rescan-all` — ignore skip-unchanged (scan every file) and source cadence (fetch every source). Proposals come only from files judged in the run, so a run that skips everything proposes nothing new.
 
 No argument → the full run.
 
 ## Execution rules (read first)
 
 - **Run from the `fleet-config` repo root.** Put fetched pages and run files in a freshly created, uniquely named scratch directory outside the repo (e.g. `<session temp>/prompt-audit-<date>-<time>`). Never delete through a variable-built path — a harness prompts on `rm` against a variable that could be empty, which blocks an unattended run; a new directory per run needs no cleanup.
-- **Writes are exactly these:** `~/.claude/prompt-audit/state.json` and the page cache beside it (`pages/<id>.md`, step 2); the ledger issue body and one digest comment (through `audit.py ledger`, which goes through `skills/_lib/audit_issue.py` — never `gh issue create` a ledger by hand); one `kind=prompt-drift` issue per repo with something to say plus its `prompt-drift` label (through `audit.py drift`, same helper); when a guide changed, one rule-set update issue; when the coverage check finds new uncovered sections or a lead gets a new trace result, one comment on that issue each (creating it if none is open, steps 2b and 2c); lead trace results in `state.json` (step 2c); and, on a delivered run only, one activity-log chat ping (step 10, through `hooks/notify_send.py`). Nothing else, and none of it under `--dry-run`.
+- **Writes are exactly these:** `~/.claude/prompt-audit/state.json` and the page cache beside it (`pages/<id>.md`, step 2); the ledger issue body and one digest comment (through `audit.py ledger`, which goes through `skills/_lib/audit_issue.py` — never `gh issue create` a ledger by hand); at most three `rule-proposal` issues plus their label (through `skills/_lib/rule_proposals/cli.py`, step 8.2); when a guide changed, one rule-set update issue; when the coverage check finds new uncovered sections or a lead gets a new trace result, one comment on that issue each (creating it if none is open, steps 2b and 2c); lead trace results in `state.json` (step 2c); and, on a delivered run only, one activity-log chat ping (step 10, through `hooks/notify_send.py`). Nothing else, and none of it under `--dry-run`.
 - **Unknown is never a pass.** A page that could not be fetched is `not-checked`, never `unchanged`. A file whose judgment did not come back is `unmeasured`, never `compliant`. A skipped file is listed as skipped, so "not in the findings" cannot read as "not looked at".
 - **Degrade one item, never the run.** A failed fetch degrades that source; a failed judgment agent degrades that repo's files; the run still posts its digest (`status=partial` when any planned file ended unmeasured), and that posted partial digest is a delivery: the Job stays green and the digest names what was left unmeasured.
 - **Poll to completion in this turn** (fleet-config#314). Any background agent or command is collected before moving on; never end the turn expecting to be resumed.
 - **Numbers come from `audit.py`.** Counts, verdicts, plan actions and the digest's tallies are its output — copy them, never estimate them.
-- **Unattended runs** (the weekly `run-weekly.bat` job, fleet-config#834) follow the same steps plus two gates: the rate gate before step 6's fan-out, and step 9's delivery assertion. Nobody can answer a question, so never ask one.
+- **Unattended runs** (the monthly `run-weekly.bat` job, fleet-config#834) follow the same steps plus two gates: the rate gate before step 6's fan-out, and step 9's delivery assertion. Nobody can answer a question, so never ask one.
 
 ## Steps
 
@@ -112,7 +112,7 @@ Then re-run `<py> <audit> leads > <scratch>/leads.json` and carry it into `run.j
 <py> <audit> evals > <scratch>/evals.json
 ```
 
-It reads the newest two aggregates the weekly eval job wrote and prints `status`, a pass count and delta per skill and model, and the R-44 findings: a case that passed last time and fails now is a `violation` on a scored tier and a `consider` on the advisory one. A missing, unreadable or stale aggregate is `status: not-checked`, and the digest says `evals: not-checked`, never a pass. The object also carries `skills` (each skill file's key → `cases` or `no-cases`), which decides R-44 per scanned skill file, overriding any worker answer: `no-cases` is a `consider` ("no evals for this skill"), `cases` with no usable aggregate is `unmeasured` (the digest is `partial` and the file is rescanned next run). Carry the object into `run.json` as `"evals"`. Step 8.3's `drift` files the R-44 violations into the repo's `prompt-drift` issue like any judged finding. A red eval job never fails delivery; an unusable aggregate leaves the digest `partial` only when a scanned skill has cases, and a skill with no cases is a definite finding.
+It reads the newest two aggregates the weekly eval job wrote and prints `status`, a pass count and delta per skill and model, and the R-44 findings: a case that passed last time and fails now is a `violation` on a scored tier and a `consider` on the advisory one. A missing, unreadable or stale aggregate is `status: not-checked`, and the digest says `evals: not-checked`, never a pass. The object also carries `skills` (each skill file's key → `cases` or `no-cases`), which decides R-44 per scanned skill file, overriding any worker answer: `no-cases` is a `consider` ("no evals for this skill"), `cases` with no usable aggregate is `unmeasured` (the digest is `partial` and the file is rescanned next run). Carry the object into `run.json` as `"evals"`. Step 8.2 proposes from the R-44 violations like any judged finding. A red eval job never fails delivery; an unusable aggregate leaves the digest `partial` only when a scanned skill has cases, and a skill with no cases is a definite finding.
 
 ### 3. Rule-set update issue — a guide moved
 
@@ -125,7 +125,7 @@ File the rule-set delta for a human, then scan anyway against the current `rules
    gh issue list --repo ferraroroberto/fleet-config --state open --search "prompt-audit: vendor guidance changed in:title" --json number,title,url
    ```
    An open issue titled exactly `prompt-audit: vendor guidance changed — update rule-set` → add the draft as a comment there. None → create it (`--label enhancement --assignee @me --body-file <draft>`). Never both; under `--dry-run`, print the draft and file nothing.
-4. Continue at step 4, carrying `update_issue: "#<N>"` into `run.json` (step 7). You mark nothing by hand: `audit.py digest`, `drift` and `ping` read the `VERDICT=` lines and mark each finding whose rule's `Source:` cites a changed guide as provisional. Once a human merges the rule-set PR, `rules.md`'s hash changes and the next run rescans everything.
+4. Continue at step 4, carrying `update_issue: "#<N>"` into `run.json` (step 7). You mark nothing by hand: `audit.py digest`, `propose` and `ping` read the `VERDICT=` lines; a finding whose rule's `Source:` cites a changed guide is marked provisional and its rule is held back from proposals. Once a human merges the rule-set PR, `rules.md`'s hash changes and the next run rescans everything.
 
 ### 4. Plan the scan
 
@@ -197,7 +197,7 @@ Write `<scratch>/run.json`:
 
 The helper prints `DIGEST=status=complete|partial` on stderr. The digest carries `status`, `guides`, the rubric, per-source outliers, one `coverage: <id> uncovered N (new M)` line per tracked page (`coverage: not-checked` when step 2b did not run), a leads section (`**Leads:** not-checked` when step 2c did not run), an evals section (`evals: not-checked` when there is no fresh aggregate), a gate-enforced section (the repos whose instruction ratchet owns lint rules, with their baselined hits, and every `unknown` repo; `not-checked` when `gate` is absent), the update issue and the provisional rules when a guide changed, scanned/skipped/unmeasured counts, findings by rule, findings shared with the scaffolding master collapsed to one entry with a `propagate to:` list (`audit.py dedup` logic), repo-local findings, the unmeasured list, and the skipped list.
 
-`--dry-run` → print `digest.md`, then `<py> <audit> drift --run <scratch>/run.json --dry-run` (the issue bodies that would be filed), and stop here.
+`--dry-run` → run step 8.2 with `--dry-run` on its `file` call (it reads existing proposals and prints what would be filed), print `digest.md` with that section appended, and stop here.
 
 ### 8. Record and post
 
@@ -205,22 +205,27 @@ The helper prints `DIGEST=status=complete|partial` on stderr. The digest carries
    ```
    <py> <audit> ledger write --run <scratch>/run.json
    ```
-2. Post the digest:
+2. Propose rules, before posting, so the digest carries them:
+   ```
+   <py> <audit> propose --run <scratch>/run.json --out <scratch>/proposals.json
+   <py> skills/_lib/rule_proposals/cli.py known
+   ```
+   `propose` writes one entry per violated rule (named by rule id, evidence attached) with `"verdict": "undecided"`; a line shared with the scaffolding master counts once, on the master. Decide each: `check` when a script can decide the rule from the tree (fill `enforcer`, `matches`, `false_positives`), else `taste` (fill `reason`). An undecided entry is rejected, never filed. Then:
+   ```
+   <py> skills/_lib/rule_proposals/cli.py file --proposals <scratch>/proposals.json --out <scratch>/proposals.md
+   ```
+   It files at most three new `rule-proposal` issues and never one already proposed or closed. Append `proposals.md` to `digest.md`. Exit 1 or 2 is a failure of this step, reported with its output.
+3. Post the digest:
    ```
    <py> <audit> ledger comment --body-file <scratch>/digest.md
    ```
-3. File the cleanup issues:
-   ```
-   <py> <audit> drift --run <scratch>/run.json
-   ```
-   One `DRIFT=<repo>|issue=<url>|tier=easy|hard|none|open=N|new=…|matched=…|kept=…|not_resurfaced=…|rule_changed=…` line per repo touched. Only `violation` verdicts are filed; `consider` stays advisory in the digest. A violation on a rule citing a changed guide carries a `Provisional:` note. A line shared with the scaffolding master is filed once, on `project-scaffolding`, with `Propagate to:` naming every sister carrying it, and is left off the sisters' issues; `global-CLAUDE.md` and `skills/` findings file on `fleet-config`. Each item is tagged `· easy` / `· hard` by `/cleanup-fleet`'s prompt-drift tier rule and the body states the issue's tier. Re-runs merge (the living-backlog rules of `/codebase-audit` step 8): a ticked box is never touched, a re-matched item refreshes its line, an item for a file this run did not rescan is kept as-is, and an item gone from a rescanned file is tagged `not re-surfaced`, never ticked or deleted — unless it was filed under a different rubric and its file bytes have not changed (each item stamps `rubric=` and `sha=`; a legacy item falls back to the run log), when it reads `rule changed` (a rule change, not a fix; never invites a tick, not counted open). A repo this run had nothing new to say about is left untouched. A `DRIFT=<repo>|error=…` line is that repo's failure (exit 1), reported, never folded into success.
 4. `<py> <audit> state mark --scan`.
 
 A failed write is reported with its error; the run does not claim delivery without the `LEDGER_COMMENT=` URL.
 
 ### 9. Delivery assertion and report
 
-Before the report, check what this run actually delivered. **Delivered** means all of: a `LEDGER_COMMENT=` URL from step 8.2; `DIGEST=status=complete` or `partial`; a scan (step 8.3 ran with no `DRIFT=…|error=` line — zero findings is still a delivery); and, when a guide changed, the rule-set update issue filed or commented (`update_issue` is `#N`). A digest that reads `partial` because some files ended unmeasured still counts: it posted and names them, so the Job stays green. Anything else — no comment URL, a drift error, a changed guide with no update issue, the rate gate's pause cap (`paused=cap`) — prints this literal line in the report, one reason, ASCII after the dash:
+Before the report, check what this run actually delivered. **Delivered** means all of: a `LEDGER_COMMENT=` URL from step 8.3; `DIGEST=status=complete` or `partial`; a scan (step 8.2 exited 0 — zero findings is still a delivery); and, when a guide changed, the rule-set update issue filed or commented (`update_issue` is `#N`). A digest that reads `partial` because some files ended unmeasured still counts: it posted and names them, so the Job stays green. Anything else — no comment URL, a rule-proposal error, a changed guide with no update issue, the rate gate's pause cap (`paused=cap`) — prints this literal line in the report, one reason, ASCII after the dash:
 
 ```
 SCHEDULED-RUN-FAILED — <what was not delivered, one line>
@@ -228,7 +233,7 @@ SCHEDULED-RUN-FAILED — <what was not delivered, one line>
 
 The scheduled adapter maps that marker to exit `123`; the scheduled job's `delivery_check.py` independently re-reads the ledger for the same facts from the digest's `<!-- prompt-audit-digest … -->` stamp. Never print the marker on a run that delivered, and never on `--dry-run` (it writes nothing by design; the job's post-condition still fails it, which is correct).
 
-A few lines: `status`, `guides`, sources checked/not-checked, files scanned/skipped/unmeasured, violation/consider totals, the update issue (if any), the ledger comment URL, each `DRIFT=` line (repo, issue, tier), and step 10's `PING=` line.
+A few lines: `status`, `guides`, sources checked/not-checked, files scanned/skipped/unmeasured, violation/consider totals, the update issue (if any), the ledger comment URL, the `RULE_PROPOSALS=` line, and step 10's `PING=` line.
 
 ### 10. Chat ping — delivered runs only
 
@@ -248,8 +253,8 @@ The ping is a notice about the delivery, not part of it. A failed ping never cou
 
 ## Notes
 
-- **Where fixes go.** Violations become `prompt-drift` issues, the ninth `/cleanup-fleet` bucket (fleet-config#833): easy-tier issues ship through `/issue-yolo`, hard-tier ones stop for review, and every lane must pass `/context-purge`'s preservation harness (`check.py --base`). Considers are advisory and stay in the digest — the first fleet run put 152 of 255 of them on a single rule, far too noisy to become lanes. It runs weekly unattended (`run-weekly.bat`, an app-launcher Job slotted before `cleanup-fleet-all`, #834) so the bucket is fresh when cleanup starts.
-- **A guide change and the scan (#1132).** The update issue is `enhancement`, never a cleanup bucket, so a human always reviews the rule-set change. The scan always runs against the current `rules.md`; the update issue is filed alongside; findings on a rule whose `Source:` cites a changed guide are marked provisional in the digest and the `prompt-drift` body. Delivered = a posted scan, plus the update issue when a guide changed.
+- **Where findings go.** The digest lists them; a violated rule becomes a rule proposal (step 8.2). Nothing is fed to `/cleanup-fleet`: its `prompt-drift` bucket only drains issues already open. Considers are advisory and stay in the digest. Runs monthly unattended (`run-weekly.bat`, an app-launcher Job).
+- **A guide change and the scan (#1132).** The update issue is `enhancement`, never a cleanup bucket, so a human always reviews the rule-set change. The scan always runs against the current `rules.md`; the update issue is filed alongside; findings on a rule whose `Source:` cites a changed guide are marked provisional in the digest and propose nothing. Delivered = a posted scan, plus the update issue when a guide changed.
 - **Why audience, not host.** The same `rules.md` runs on any agent; which vendor's rules are primary is decided by who reads the file (`sources.toml` `[audiences.*]`), so a neutral file read by several agents gets single-vendor advice as `consider`, never `violation`.
-- **Shared text is filed once.** A finding whose line also sits in `project-scaffolding/CLAUDE.md` belongs to the master, with the repos that inherited it listed — never N copies for N divergent fixes. Same for `global-CLAUDE.md` text that also lives in the lite port's global instructions.
+- **Shared text is filed once.** A finding whose line also sits in `project-scaffolding/CLAUDE.md` belongs to the master — one piece of evidence, never N copies. Same for `global-CLAUDE.md` text that also lives in the lite port's global instructions.
 - **Neighbouring lenses.** `/context-audit` measures size and single-home altitude; `/context-purge` compresses losslessly; `/sota-watch` watches adopted tooling choices. None of them reads vendor prompting guidance.

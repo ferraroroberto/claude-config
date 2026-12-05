@@ -7,7 +7,7 @@ description: Take one bucket of audit findings (a label like documentation, drif
 
 **Capability preflight:** read [workflow-capabilities](E:/automation/fleet-config/docs/workflow-capabilities.md) and bind dispatch, results, waits, cancellation, model tiers and questions to this session’s actual tools before proceeding. Tool names below are conditional examples (Claude Code only); the contract governs adaptation. Keep this skill’s worktree, independent-review, human-review and shipping gates.
 
-**Goal:** `/audit-fleet` *finds* and files codebase findings, bucketed into seven labels, `/design-sweep` files an eighth (`design-drift`) `/prompt-audit` a ninth (`prompt-drift`) and `/system-map --coupling` a tenth (`fleet-contracts`); this skill *fixes* one bucket fleet-wide in a single pass. Pick a bucket → gather every open issue carrying that label → score each for complexity → deploy **one background sub-agent per repo**, sized via the easy/hard tier policy (`docs/model-tiers.md`) → aggregate.
+**Goal:** ten buckets of filed findings. The seven codebase-audit labels and `prompt-drift` get nothing new (`/audit-fleet` and `/prompt-audit` only propose rules), so only issues already open are drained; `/design-sweep` files `design-drift` and `/system-map --coupling` files `fleet-contracts`; this skill *fixes* one bucket fleet-wide in a single pass. Pick a bucket → gather every open issue carrying that label → score each for complexity → deploy **one background sub-agent per repo**, sized via the easy/hard tier policy (`docs/model-tiers.md`) → aggregate.
 
 **`security` is not a cleanup bucket.** `/codebase-audit`'s seven finding buckets (incl. `slop`) are all queued here; `security` is the exception — self-healed inline by `/codebase-audit` itself (step 8b: redacted issue + auto-fix + auto-merge, or escalate on failure). `/design-sync`'s eighth queued bucket is `design-drift`; its sibling `cert-drift` is likewise **review-only** (a tailnet-cert migration must never be auto-applied). `/prompt-audit`'s `prompt-drift` is the ninth, and it **is** queued — its tier rule and preservation gate below keep an instruction-file rewrite from dropping a directive. A `security` or `cert-drift` label never appears in this skill.
 
@@ -392,7 +392,7 @@ Recap of the binding constraints above — see the referenced step for full deta
 
 ## Notes
 
-- **Where this sits:** `/codebase-audit` / `/audit-fleet` find and file (read-only on source); `/cleanup-fleet` fixes one bucket (write-capable via its agents).
-- **Noise control starts at filing time, not here** — `/codebase-audit`'s materiality bar (fleet-config#251) gates what becomes a checklist item; this skill's triage and approval gate are about execution *shape* and safety, not deselecting noise.
+- **Where this sits:** `/codebase-audit` / `/audit-fleet` propose gate rules and file no findings; `/cleanup-fleet` fixes one bucket of issues already filed (write-capable via its agents).
+- **Triage here is about execution shape** — this skill's approval gate covers *shape* and safety, not deselecting noise.
 - **Compose `/issue-yolo` and `/issue-start`+gate rather than re-implement** — they own the branch/build/validate/ship choreography; this skill is just bucket selection, tiering, and fan-out.
-- **Scheduling `easy` mode:** it degrades rather than blocks and never merges hard work, so `claude -p "/cleanup-fleet documentation easy" --permission-mode bypassPermissions` is safe after a weekly `/audit-fleet` — the easy pass clears the mechanical findings, the rest wait for an attended `hard` run.
+- **Scheduling `easy` mode:** it degrades rather than blocks and never merges hard work, so `claude -p "/cleanup-fleet documentation easy" --permission-mode bypassPermissions` is safe unattended — the easy pass clears the mechanical findings, the rest wait for an attended `hard` run.

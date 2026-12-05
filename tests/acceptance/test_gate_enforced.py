@@ -57,7 +57,7 @@ def _load(rel: str):
 _BUCKETS = {"duplication", "stale", "claude-md-drift", "maintainability", "slop", "bug", "documentation"}
 check(set(enforced.CHECKS) == set(reader.RATCHETS), "CHECKS: one entry per ratchet table the reader knows")
 check({b for pairs in enforced.CHECKS.values() for b, _ in pairs} | {b for b, _ in enforced.CONVENTIONS.values()}
-      <= _BUCKETS, "CHECKS: every bucket is a /codebase-audit bucket label")
+      <= _BUCKETS | {"glossary"}, "CHECKS: every bucket is a /codebase-audit bucket label, or the glossary its ratchet owns")
 _conv = _load("scripts/conventions_ratchet.py")
 check(set(enforced.CONVENTIONS) == set(_conv.RULES), f"CONVENTIONS: matches the vendored rules {_conv.RULES}")
 _instr = _load("scripts/instruction_ratchet.py")

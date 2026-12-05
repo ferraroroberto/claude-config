@@ -78,7 +78,6 @@ import untrack_guard  # noqa: E402
 from fleet_core import fleet_repo_scan  # noqa: E402
 from gate_coverage import reader as gate_reader  # noqa: E402
 from gate_coverage import section as gate_section  # noqa: E402
-from glossary_check import audit_pass as glossary_pass  # noqa: E402
 from scheduled.sentinel import launch_detached, write_result  # noqa: E402
 from structure_census import near_limit  # noqa: E402
 from structure_debt import baseline as structure_baseline  # noqa: E402
@@ -165,44 +164,21 @@ def structure_report(root: str, only: str | None, load_state=_load_digest_state)
     return {**section, "near_lines": near["lines"], "state_lines": section["state_lines"] + near["state_lines"]}
 
 
-def gate_report(root: str, only: str | None, load_state=_load_digest_state, reads: dict | None = None) -> dict:
+def gate_report(root: str, only: str | None, load_state=_load_digest_state) -> dict:
     """The gate-coverage section: enabled ratchets, conventions rules and baselined hits per repo.
 
     Read from each repo's `origin/<default>` like `structure_report`; a repo with no enabled
-    ratchet table is `not adopted` and one that cannot be read is `unknown`, never a zero.
-    `reads`, when given, is filled with each repo's read for `glossary_report`.
-    """
-    reads = {} if reads is None else reads
-    reads.update({d.name: gate_reader.read_repo(str(d)) for d in fleet_repo_scan.iter_fleet_repos(root, only)})
-    entries = [{"repo": name, **read} for name, read in reads.items()]
+    ratchet table is `not adopted` and one that cannot be read is `unknown`, never a zero.    """
+    entries = [{"repo": d.name, **gate_reader.read_repo(str(d))} for d in fleet_repo_scan.iter_fleet_repos(root, only)]
     return gate_section.build(entries, load_state(), time.strftime("%Y-%m-%d"))
 
 
-def glossary_report(root: str, only: str | None, gates: dict, load_state=_load_digest_state,
-                    reads: dict | None = None) -> dict:
-    """The glossary pass's plan: which adopted repos are due to be read.
-
-    A repo the gate could not sync (`skipped`, `stale_lock`, `errors`) is not read from a
-    checkout it did not bring up to date. `reads` is `gate_report`'s per-repo read; with it
-    the fleet is not walked again.
-    """
-    repos = ([Path(root) / name for name in reads] if reads is not None
-             else list(fleet_repo_scan.iter_fleet_repos(root, only)))
-    entries = [{"repo": d.name, "path": str(d), **glossary_pass.read_repo(str(d), (reads or {}).get(d.name))}
-               for d in repos]
-    blocked = {e["repo"]: e["reason"] for bucket in ("skipped", "errors") for e in gates.get(bucket, [])}
-    blocked.update({e["repo"]: "stale index.lock" for e in gates.get("stale_lock", [])})
-    return glossary_pass.plan(entries, load_state(), blocked, time.strftime("%Y-%m-%d"))
-
-
 def scan(root: str, only: str | None = None, dry_run: bool = False) -> dict:
-    """The gate sweep (`_scan_gates`) plus the structure-debt, gate-coverage and glossary-pass sections, in one process."""
+    """The gate sweep (`_scan_gates`) plus the structure-debt and gate-coverage sections, in one process."""
     results = _scan_gates(root, only, dry_run)
     state = _load_digest_state()
     results["structure"] = structure_report(root, only, lambda: state)
-    reads: dict = {}
-    results["gate_coverage"] = gate_report(root, only, lambda: state, reads)
-    results["glossary"] = glossary_report(root, only, results, lambda: state, reads)
+    results["gate_coverage"] = gate_report(root, only, lambda: state)
     return results
 
 
