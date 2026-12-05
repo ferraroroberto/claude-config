@@ -312,6 +312,10 @@ and behavior stay the same:
   the space right of the rail.
 - **The page header** heads the list pane. A pane scrolls on its own; the
   window does not.
+- **A modal is centred beside the rail.** A `modal` dialog is centred in the
+  space right of the rail, not on the window, and is capped a `spacing.gutter`
+  clear of the rail and of the window's edge. Over the full-screen Settings
+  page, which covers the rail, it stays centred on the window.
 - **Width follows the shape of the view, per view, never per app.** A view
   whose content is one-dimensional (prose, a form, settings, a single list, a
   card list, a detail pane) keeps the centred measure. A view whose content is
