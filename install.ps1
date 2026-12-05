@@ -309,7 +309,8 @@ $Items = @(
     # Pi (~/.pi/agent) and Copilot (~/.copilot): link the one global context file into each
     # agent's user-scope path so a single edit reaches them too. Pi also auto-discovers global
     # extensions from ~/.pi/agent/extensions, so its Claude-style footer/statusline is junctioned
-    # from this repo. Pi/Copilot settings files are tool-managed -- documented non-goals.
+    # from this repo. Pi/Copilot settings files are tool-managed -- documented non-goals (the one Copilot
+    # setting written, its default model, goes through the CLI's own `config` command).
     # Skills, however, ARE wired: Pi reads ~/.agents/skills (junctioned above); Copilot scans its
     # own ~/.copilot/skills/<name>/SKILL.md (auto-discovered, no enable step), junctioned below.
     @{ kind = 'symlink';  source = 'global-CLAUDE.md';       target = 'AGENTS.md';              base = 'pi' },
@@ -379,6 +380,28 @@ function Install-CopilotContextFilterHook {
     if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Path $dstDir | Out-Null }
     Copy-Item $src $dst -Force
     Write-Host "INSTALL copilot hook fleet-context-filter (drift-guarded copy)" -ForegroundColor Cyan
+}
+
+# A `copilot` run with no --model spends on the CLI's saved `model` setting, so that default
+# decides what hand-typed and unpinned runs cost. Written through `copilot config`, which owns
+# settings.json: this script neither reads that file nor prints what was saved in it.
+function Install-CopilotDefaultModel {
+    if (-not (Get-Command copilot -ErrorAction SilentlyContinue)) { return }
+    $model = (Get-Content -LiteralPath (Join-Path $RepoRoot 'hooks\agents\copilot\default-model.txt') -Raw).Trim()
+    # Windows PowerShell turns redirected native stderr into a terminating error under 'Stop',
+    # and reading an unset key writes to stderr.
+    $ErrorActionPreference = 'Continue'
+    if ("$(& copilot config model 2>$null)".Trim() -eq $model) {
+        Write-Host "OK      copilot default model ($model)" -ForegroundColor Green
+        return
+    }
+    & copilot config model $model 2>$null | Out-Null
+    if ("$(& copilot config model 2>$null)".Trim() -eq $model) {
+        Write-Host "INSTALL copilot default model ($model)" -ForegroundColor Cyan
+        return
+    }
+    Write-Host "UNKNOWN copilot default model not confirmed; check with: copilot config model" -ForegroundColor Yellow
+    $script:blocked++
 }
 
 # Self-elevation pre-pass: file symlinks require admin (or Developer Mode) on Windows.
@@ -527,6 +550,7 @@ Write-Host ""
 Install-OtelProjectProfileHook
 Install-AgyContextFilterPlugin
 Install-CopilotContextFilterHook
+Install-CopilotDefaultModel
 
 # The fleet registry is machine-local and gitignored; a fresh clone starts from
 # the tracked template. An existing file is never overwritten.

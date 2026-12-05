@@ -50,6 +50,8 @@ If spawn or reliable result collection is absent, use the contract's workflow-sp
 
 ### Pi / Copilot
 
+Copilot runs one model for now, whatever the tier: the id in `hooks/agents/copilot/default-model.txt`, saved as the CLI's default by `install.ps1` ([install.md](install.md#copilot-cli-default-model)).
+
 Interactive delegation, fresh review and model/effort controls are unknown pending the [same conformance scenarios](workflow-capabilities.md#conformance-and-evidence). Use the workflow-specific serial/handoff behavior until proven; discovery alone is not execution evidence.
 
 ### Grok (Grok Build)
