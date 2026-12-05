@@ -813,6 +813,15 @@ def _copied(template, standard):
 check(_copied(drain.BRIEF_TEMPLATE.read_text(encoding="utf-8"), _standard) == [],
       "drain_brief.md holds no copy of its own of any standard rule")
 
+# Every audit bucket's lane works its one issue, with no plan gate and one stop (fleet-config#2436).
+_ONE_ISSUE = ("Work only this one issue: do not continue to the repo's other open audit issues, "
+              "drain dispatches each with its own brief.")
+_NO_GATE = ("There is no plan gate for any audit bucket: build straight away, and stop and report only before "
+            "deleting a feature, a dataset or user data; list every other judgment call in the PR body instead.")
+_missing = [kind for kind in [*drain.KIND_MODELS, "bug"]
+            if not all(s in drain.write_brief("app-a#1", kind).read_text(encoding="utf-8")
+                       for s in (_ONE_ISSUE, _NO_GATE))]
+check(_missing == [], f"the audit brief scopes one issue and waives the plan gate for every bucket (missing: {_missing})")
 
 # The subcommands are wired into chief_ops.
 check(co.cli.build_parser("x").parse_args(["drain", "--dry-run"]).func is drain.cmd_drain,
