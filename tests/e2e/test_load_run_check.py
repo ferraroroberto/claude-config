@@ -1,6 +1,6 @@
 """Unit tests for skills/_lib/load_run/check.py: when `/issue-finish` re-runs the touched tests under load,
 which tests it picks, and how each outcome reads. The diff, lock and runner are injected; no burn starts.
-The real runner is driven once, with the burn stubbed out, to hold what a test file can import.
+The real runner is driven too, burn and interpreter stood in for, to hold what a test file can import.
 
 Run it with this repo's venv interpreter; tests/run_acceptance.py also invokes it.
 """
@@ -8,10 +8,16 @@ Run it with this repo's venv interpreter; tests/run_acceptance.py also invokes i
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
+import runpy
+import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "skills" / "_lib"))
 from load_run import check as lr  # noqa: E402
@@ -148,48 +154,57 @@ with tempfile.TemporaryDirectory() as td:
           f"script-style: one command per test file: {labels}")
 
 # ---- the real runner: a script-style test imports a repo-root package, as the repo's own suite does ----
+# The interpreter is stood in for in-process (no spawn): it runs the file with the path a
+# script run gets, which is the file's own folder and PYTHONPATH, never the cwd.
+def as_script_run(argv, *, cwd, env, **_kwargs):
+    script, saved = Path(cwd) / argv[1], list(sys.path)
+    extra = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    sys.path[:] = [str(script.parent), *extra, *saved[1:]]
+    importlib.invalidate_caches()
+    try:
+        runpy.run_path(str(script))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    except Exception:
+        return subprocess.CompletedProcess(argv, 1, "", traceback.format_exc())
+    finally:
+        sys.path[:] = saved
+        for name in ("toolbox_2435", "from_caller_2435"):
+            sys.modules.pop(name, None)
+
+
 with tempfile.TemporaryDirectory() as td:
     repo = Path(td).resolve()
-    outside = repo / "caller-path"
-    script = """import unittest
-from toolbox import answer
-{extra}
-class T(unittest.TestCase):
-    def test_x(self):
-        self.assertEqual(answer, {want})
-unittest.main()
-"""
     for rel, body in {
-        "toolbox/__init__.py": "answer = 42",
-        "caller-path/from_caller.py": "",
-        "tests/unit/test_ok.py": script.format(extra="", want=42),
-        "tests/unit/test_bad.py": script.format(extra="", want=7),
-        "tests/unit/test_caller.py": script.format(extra="import from_caller", want=42),
+        "toolbox_2435/__init__.py": "answer = 42",
+        "caller-path/from_caller_2435.py": "",
+        "tests/unit/test_ok.py": "from toolbox_2435 import answer",
+        "tests/unit/test_bad.py": "from toolbox_2435 import answer; assert answer == 7",
+        "tests/unit/test_caller.py": "import from_caller_2435, toolbox_2435",
     }.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(body, encoding="utf-8")
 
-    def run_real(names: list, caller_path: str | None) -> dict:
-        saved = (os.environ.get("PYTHONPATH"), lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS)
-        os.environ.pop("PYTHONPATH", None)
+    def run_real(names: list, caller_path: Optional[str]) -> dict:
+        saved = (os.environ.pop("PYTHONPATH", None), lr.subprocess, lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS)
         if caller_path is not None:
             os.environ["PYTHONPATH"] = caller_path
+        lr.subprocess = SimpleNamespace(run=as_script_run, DEVNULL=subprocess.DEVNULL,
+                                        TimeoutExpired=subprocess.TimeoutExpired)
         lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS = lambda _n: contextlib.nullcontext(), 0.0
         try:
-            tests = [f"tests/unit/{name}.py" for name in names]
-            argvs = lr.commands(Path(sys.executable), tests, pytest=False)
+            argvs = lr.commands(Path(sys.executable), [f"tests/unit/{n}.py" for n in names], pytest=False)
             return {Path(label).stem: (code, tail) for label, code, tail in lr._run_under_load(argvs, repo)}
         finally:
             os.environ.pop("PYTHONPATH", None)
             if saved[0] is not None:
                 os.environ["PYTHONPATH"] = saved[0]
-            lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS = saved[1], saved[2]
+            lr.subprocess, lr.cpu_burn.burning, lr.BURN_WARMUP_SECONDS = saved[1], saved[2], saved[3]
 
     got = run_real(["test_ok", "test_bad"], None)
     check(got["test_ok"][0] == 0, f"a repo-root package imports with no PYTHONPATH from the caller: {got['test_ok']}")
     check(got["test_bad"][0] == 1 and "AssertionError" in got["test_bad"][1],
           f"a test that really fails stays red, on its own assertion: {got['test_bad']}")
-    got = run_real(["test_caller"], str(outside))
+    got = run_real(["test_caller"], str(repo / "caller-path"))
     check(got["test_caller"][0] == 0, f"the caller's own PYTHONPATH is kept beside the repo root: {got['test_caller']}")
 
 _h.report_and_exit("load_run_check")
